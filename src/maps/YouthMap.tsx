@@ -83,8 +83,10 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
     });
     viewRef.current = view;
     layerRef.current = layer;
-    view.whenLayerView(layer).then((lv) => (lvRef.current = lv as FeatureLayerView)).catch(() => setFailed(true));
-    layer.load().catch(() => setFailed(true));
+    // A view torn down by unmount (or React StrictMode's dev double mount) rejects its loads; that is not a failure.
+    let live = true;
+    view.whenLayerView(layer).then((lv) => live && (lvRef.current = lv as FeatureLayerView)).catch(() => live && setFailed(true));
+    layer.load().catch(() => live && setFailed(true));
 
     const hitDistrict = async (e: { x: number; y: number }) => {
       const hit = await view.hitTest(e, { include: [layer] });
@@ -103,6 +105,7 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
     });
 
     return () => {
+      live = false;
       move.remove();
       leave.remove();
       click.remove();

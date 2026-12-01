@@ -93,6 +93,8 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
       title: 'Districts',
     });
     districtsRef.current = districts;
+    // Loads of a view torn down by unmount (or React StrictMode's dev double mount) reject; that is not a failure.
+    let live = true;
 
     const points = LAYERS.filter((l) => l.source.kind === 'service').map((def) => {
       const id = def.source.kind === 'service' ? def.source.id : 0;
@@ -104,7 +106,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
         renderer: pointRenderer(def.sector, mode),
         featureReduction: clusters(def.sector, mode),
       });
-      layer.load().catch(() => setFailedLayers((f) => [...f, def.key]));
+      layer.load().catch(() => live && setFailedLayers((f) => (f.includes(def.key) ? f : [...f, def.key])));
       pointLayers.current.set(def.key, layer);
       return layer;
     });
@@ -134,6 +136,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
     });
 
     return () => {
+      live = false;
       click.remove();
       mv.destroy();
       viewRef.current = null;
