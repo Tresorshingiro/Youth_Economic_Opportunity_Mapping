@@ -1,0 +1,101 @@
+/** Youth (16–30) population per district, from youth_district_population. */
+export interface District {
+  id: string;
+  name: string;
+  province: string;
+  total: number;
+  age: { a16_20: number; a21_25: number; a26_30: number };
+  male: number;
+  female: number;
+  /** [16–20, 21–25, 26–30] */
+  sexByAge: { male: [number, number, number]; female: [number, number, number] };
+  /** Youth as a share of the district's population, in percent. */
+  youthPct: number;
+}
+
+export const AGE_GROUPS = ['16–20', '21–25', '26–30'] as const;
+
+/** Fields to request from the youth layer. */
+export const YOUTH_FIELDS = [
+  'district_id', 'district', 'province', 'total_youth_number', 'f16_20_pop', 'f21_25_pop', 'f26_30_pop',
+  'male_16_20', 'female_16_20', 'male_21_25', 'female_21_25', 'male_26_30', 'female_26_30', 'male', 'female', 'youth_percentage',
+].join(',');
+
+const n = (v: unknown): number => {
+  const x = Number(v);
+  return Number.isFinite(x) ? x : 0;
+};
+
+export function parseDistricts(rows: Record<string, unknown>[]): District[] {
+  return rows.map((r) => ({
+    id: String(r.district_id ?? ''),
+    name: String(r.district ?? ''),
+    province: String(r.province ?? ''),
+    total: n(r.total_youth_number),
+    age: { a16_20: n(r.f16_20_pop), a21_25: n(r.f21_25_pop), a26_30: n(r.f26_30_pop) },
+    male: n(r.male),
+    female: n(r.female),
+    sexByAge: {
+      male: [n(r.male_16_20), n(r.male_21_25), n(r.male_26_30)],
+      female: [n(r.female_16_20), n(r.female_21_25), n(r.female_26_30)],
+    },
+    youthPct: n(r.youth_percentage),
+  }));
+}
+
+export interface YouthSummary {
+  total: number;
+  female: number;
+  male: number;
+  largest: District;
+  byProvince: { name: string; total: number }[];
+  byAge: [number, number, number];
+  sexByAge: { male: [number, number, number]; female: [number, number, number] };
+}
+
+const add3 = (a: [number, number, number], b: [number, number, number]): [number, number, number] => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+/** Totals for the selected district, or the whole country when nothing (or an unknown id) is selected. */
+export function summarize(districts: District[], selectedId: string | null): YouthSummary {
+  const picked = districts.find((d) => d.id === selectedId);
+  const scope = picked ? [picked] : districts;
+
+  const provinces = new Map<string, number>();
+  for (const d of districts) provinces.set(d.province, (provinces.get(d.province) ?? 0) + d.total);
+
+  let byAge: [number, number, number] = [0, 0, 0];
+  let male: [number, number, number] = [0, 0, 0];
+  let female: [number, number, number] = [0, 0, 0];
+  for (const d of scope) {
+    byAge = add3(byAge, [d.age.a16_20, d.age.a21_25, d.age.a26_30]);
+    male = add3(male, d.sexByAge.male);
+    female = add3(female, d.sexByAge.female);
+  }
+
+  return {
+    total: scope.reduce((s, d) => s + d.total, 0),
+    female: scope.reduce((s, d) => s + d.female, 0),
+    male: scope.reduce((s, d) => s + d.male, 0),
+    largest: districts.reduce((a, b) => (b.total > a.total ? b : a), districts[0]),
+    byProvince: [...provinces].map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total),
+    byAge,
+    sexByAge: { male, female },
+  };
+}
+
+/** Quantile class breaks: k-1 inner thresholds, ascending. */
+export function classBreaks(values: number[], k = 5): number[] {
+  if (!values.length) return [];
+  const sorted = [...values].sort((a, b) => a - b);
+  return Array.from({ length: k - 1 }, (_, i) => {
+    const pos = ((i + 1) / k) * (sorted.length - 1);
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  });
+}
+
+/** Class index 0..breaks.length for a value. */
+export function classify(value: number, breaks: number[]): number {
+  return breaks.filter((b) => value > b).length;
+}
