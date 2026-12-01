@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AuthExpiredError, arcgisJson, countByDistrict, layerUrl, queryAll, setAuthExpiredHandler } from './api';
+
+function mockFetch(...bodies: Array<{ status?: number; body: unknown }>) {
+  const fn = vi.fn();
+  for (const b of bodies) {
+    fn.mockResolvedValueOnce(new Response(JSON.stringify(b.body), { status: b.status ?? 200, headers: { 'content-type': 'application/json' } }));
+  }
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  setAuthExpiredHandler(null);
+});
+
+describe('layerUrl', () => {
+  it('makes a proxy path absolute on the current origin', () => {
+    expect(layerUrl('/api/portal/srv/x')).toBe(`${location.origin}/api/portal/srv/x`);
+  });
+});
+
+describe('arcgisJson', () => {
+  it('adds f=json and sends same-origin credentials', async () => {
+    const f = mockFetch({ body: { ok: 1 } });
+    await arcgisJson('/api/portal/srv/a', { where: '1=1' });
+    const [url, init] = f.mock.calls[0];
+    expect(String(url)).toContain('f=json');
+    expect(String(url)).toContain('where=1%3D1');
+    expect(init.credentials).toBe('same-origin');
+  });
+
+  it('treats a 200 body with error code 498 as an expired session', async () => {
+    mockFetch({ body: { error: { code: 498, message: 'Invalid token.' } } });
+    await expect(arcgisJson('/x', {})).rejects.toBeInstanceOf(AuthExpiredError);
+  });
+
+  it('treats error code 499 as an expired session', async () => {
+    mockFetch({ body: { error: { code: 499, message: 'Token Required' } } });
+    await expect(arcgisJson('/x', {})).rejects.toBeInstanceOf(AuthExpiredError);
+  });
+
+  it('treats HTTP 401 as an expired session and notifies the handler', async () => {
+    const handler = vi.fn();
+    setAuthExpiredHandler(handler);
+    mockFetch({ status: 401, body: { error: 'Not signed in' } });
+    await expect(arcgisJson('/x', {})).rejects.toBeInstanceOf(AuthExpiredError);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces other ArcGIS errors by message', async () => {
+    mockFetch({ body: { error: { code: 400, message: 'Invalid query' } } });
+    await expect(arcgisJson('/x', {})).rejects.toThrow('Invalid query');
+  });
+});
+
+describe('countByDistrict', () => {
+  it('parses grouped statistics and skips null district ids', async () => {
+    const f = mockFetch({
+      body: { features: [{ attributes: { district_id: '12', n: 5 } }, { attributes: { district_id: null, n: 2 } }] },
+    });
+    const counts = await countByDistrict('/layer/0');
+    expect([...counts]).toEqual([['12', 5]]);
+    const url = String(f.mock.calls[0][0]);
+    expect(url).toContain('/layer/0/query');
+    expect(url).toContain('groupByFieldsForStatistics=district_id');
+  });
+});
+
+describe('queryAll', () => {
+  it('follows exceededTransferLimit pages', async () => {
+    const f = mockFetch(
+      { body: { features: [{ attributes: { a: 1 } }, { attributes: { a: 2 } }], exceededTransferLimit: true } },
+      { body: { features: [{ attributes: { a: 3 } }] } },
+    );
+    const rows = await queryAll('/layer/5');
+    expect(rows).toEqual([{ a: 1 }, { a: 2 }, { a: 3 }]);
+    expect(String(f.mock.calls[1][0])).toContain('resultOffset=2');
+  });
+});
