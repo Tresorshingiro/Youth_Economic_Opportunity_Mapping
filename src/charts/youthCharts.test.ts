@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { ageMixOption, ageOption, ageSexOption, districtRankOption, provinceOption } from './youthCharts';
+import type { District } from '../data/youth';
+
+const make = (i: number): District => ({
+  id: String(11 + i),
+  name: `D${i}`,
+  province: i % 2 ? 'North' : 'South',
+  total: 1000 + i * 37 * (i % 3 ? 1 : -1) + i * 100,
+  age: { a16_20: 400, a21_25: 350, a26_30: 250 + i },
+  male: 480,
+  female: 520,
+  sexByAge: { male: [190, 170, 120], female: [210, 180, 130] },
+  youthPct: 30,
+});
+const THIRTY = Array.from({ length: 30 }, (_, i) => make(i));
+
+type Bar = { value: number; itemStyle: { opacity: number } };
+type Opt = { yAxis: { data: string[]; inverse?: boolean }; xAxis: { data?: string[] }; series: { name: string; data: (Bar | number)[] }[] };
+
+describe('districtRankOption', () => {
+  it('lists all 30 districts, largest first, top of the chart', () => {
+    const o = districtRankOption(THIRTY, null, 'light') as unknown as Opt;
+    expect(o.yAxis.data).toHaveLength(30);
+    expect(o.yAxis.inverse).toBe(true);
+    const values = (o.series[0].data as Bar[]).map((d) => d.value);
+    expect(values).toEqual([...values].sort((a, b) => b - a));
+  });
+
+  it('dims every bar except the selected district', () => {
+    const o = districtRankOption(THIRTY, '15', 'light') as unknown as Opt;
+    const idx = o.yAxis.data.indexOf('D4');
+    const bars = o.series[0].data as Bar[];
+    expect(bars[idx].itemStyle.opacity).toBe(1);
+    expect(bars.filter((_, i) => i !== idx).every((b) => b.itemStyle.opacity === 0.45)).toBe(true);
+  });
+
+  it('keeps every bar at full strength without a selection', () => {
+    const bars = (districtRankOption(THIRTY, null, 'light') as unknown as Opt).series[0].data as Bar[];
+    expect(bars.every((b) => b.itemStyle.opacity === 1)).toBe(true);
+  });
+});
+
+describe('ageMixOption', () => {
+  it('shows the 10 largest districts unless asked for all', () => {
+    expect((ageMixOption(THIRTY, null, 'light', false) as unknown as Opt).yAxis.data).toHaveLength(10);
+    expect((ageMixOption(THIRTY, null, 'light', true) as unknown as Opt).yAxis.data).toHaveLength(30);
+  });
+  it('stacks the three age groups', () => {
+    const o = ageMixOption(THIRTY, null, 'light', false) as unknown as Opt;
+    expect(o.series.map((s) => s.name)).toEqual(['16–20', '21–25', '26–30']);
+  });
+  it('always includes the selected district', () => {
+    const o = ageMixOption(THIRTY, '11', 'light', false) as unknown as Opt;
+    expect(o.yAxis.data).toContain('D0');
+  });
+});
+
+describe('ageSexOption', () => {
+  it('has one Male and one Female series over the age groups', () => {
+    const o = ageSexOption({ male: [1, 2, 3], female: [4, 5, 6] }, 'light') as unknown as Opt;
+    expect(o.series.map((s) => s.name)).toEqual(['Male', 'Female']);
+    expect(o.xAxis.data).toEqual(['16–20', '21–25', '26–30']);
+  });
+});
+
+describe('ageOption / provinceOption', () => {
+  it('ageOption has three slices', () => {
+    const o = ageOption([10, 20, 30], 'light') as unknown as { series: { data: unknown[] }[] };
+    expect(o.series[0].data).toHaveLength(3);
+  });
+  it('provinceOption has one slice per province', () => {
+    const o = provinceOption([{ name: 'A', total: 2 }, { name: 'B', total: 1 }], 'light') as unknown as { series: { data: unknown[] }[] };
+    expect(o.series[0].data).toHaveLength(2);
+  });
+});

@@ -1,0 +1,173 @@
+import type { EChartsCoreOption } from 'echarts/core';
+import { AGE_GROUPS, type District } from '../data/youth';
+import { compact, fmt, pct } from '../lib/format';
+import type { Mode } from '../theme';
+import { FONT, chartTheme, escapeHtml, tipRow, tipTitle } from './base';
+
+/** Ordinal cobalt steps for the three age groups (youngest lightest). */
+export const AGE_COLORS = {
+  light: ['#93b4fd', '#3b82f6', '#1e40af'],
+  dark: ['#bfdbfe', '#60a5fa', '#2563eb'],
+} as const;
+
+/** Male / female: cobalt and amber stay distinct for common colour-vision deficiencies. */
+export const SEX_COLORS = {
+  light: { male: '#2563eb', female: '#f59e0b' },
+  dark: { male: '#60a5fa', female: '#fbbf24' },
+} as const;
+
+const PROVINCE_COLORS = ['#2563eb', '#f59e0b', '#16a34a', '#7c3aed', '#e11d48', '#0891b2'];
+
+/** All districts ranked by youth population; the selected one stays bright. */
+export function districtRankOption(districts: District[], selected: string | null, mode: Mode): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const sorted = [...districts].sort((a, b) => b.total - a.total);
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 52, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'axis',
+      axisPointer: t.axisPointer,
+      formatter: (ps: { dataIndex: number }[]) => {
+        const d = sorted[ps[0].dataIndex];
+        return tipTitle(d.name) + tipRow(t.c.accent, 'Youth (16–30)', fmt(d.total)) +
+          `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(d.province)} · click to filter</div>`;
+      },
+    },
+    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => compact(v) } },
+    yAxis: { type: 'category', inverse: true, data: sorted.map((d) => d.name), ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
+    series: [{
+      type: 'bar',
+      name: 'Youth',
+      barMaxWidth: 12,
+      barCategoryGap: '28%',
+      cursor: 'pointer',
+      data: sorted.map((d) => ({
+        value: d.total,
+        itemStyle: { color: t.c.accent, borderRadius: [0, 4, 4, 0], opacity: selected === null || d.id === selected ? 1 : 0.45 },
+      })),
+      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => compact(p.value) },
+    }],
+  };
+}
+
+function donut(mode: Mode, data: { name: string; value: number; color: string }[], center: string): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const total = data.reduce((s, d) => s + d.value, 0);
+  return {
+    animationDuration: 300,
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'item',
+      formatter: (p: { name: string; value: number; color: string }) => tipTitle(p.name) + tipRow(p.color, 'Youth', fmt(p.value)) + tipRow(p.color, 'Share', pct(p.value, total)),
+    },
+    legend: { ...t.legend, orient: 'vertical', right: 0, top: 'middle', formatter: (n: string) => {
+      const d = data.find((x) => x.name === n);
+      return `${n}  ${d ? pct(d.value, total, 0) : ''}`;
+    } },
+    title: {
+      text: compact(total),
+      subtext: center,
+      left: '29%',
+      top: '39%',
+      textAlign: 'center',
+      textStyle: { color: t.c.ink, fontFamily: FONT, fontSize: 17, fontWeight: 600 },
+      subtextStyle: { color: t.c.muted, fontFamily: FONT, fontSize: 11 },
+    },
+    series: [{
+      type: 'pie',
+      radius: ['56%', '80%'],
+      center: ['30%', '50%'],
+      avoidLabelOverlap: true,
+      label: { show: false },
+      itemStyle: { borderColor: t.c.card, borderWidth: 2, borderRadius: 4 },
+      data: data.map((d) => ({ name: d.name, value: d.value, itemStyle: { color: d.color } })),
+    }],
+  };
+}
+
+export function provinceOption(byProvince: { name: string; total: number }[], mode: Mode): EChartsCoreOption {
+  return donut(mode, byProvince.map((p, i) => ({ name: p.name, value: p.total, color: PROVINCE_COLORS[i % PROVINCE_COLORS.length] })), 'youth');
+}
+
+export function ageOption(byAge: [number, number, number] | number[], mode: Mode): EChartsCoreOption {
+  return donut(mode, AGE_GROUPS.map((g, i) => ({ name: g, value: byAge[i] ?? 0, color: AGE_COLORS[mode][i] })), 'youth');
+}
+
+export function ageSexOption(sexByAge: { male: number[]; female: number[] }, mode: Mode): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const col = SEX_COLORS[mode];
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 8, top: 34, bottom: 4, containLabel: true },
+    legend: { ...t.legend, top: 0, left: 0 },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'axis',
+      axisPointer: t.axisPointer,
+      formatter: (ps: { dataIndex: number }[]) => {
+        const i = ps[0].dataIndex;
+        const m = sexByAge.male[i];
+        const f = sexByAge.female[i];
+        return tipTitle(`Age ${AGE_GROUPS[i]}`) + tipRow(col.male, 'Male', `${fmt(m)} · ${pct(m, m + f)}`) + tipRow(col.female, 'Female', `${fmt(f)} · ${pct(f, m + f)}`);
+      },
+    },
+    xAxis: { type: 'category', data: [...AGE_GROUPS], ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
+    yAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => compact(v) } },
+    series: (['male', 'female'] as const).map((k) => ({
+      type: 'bar',
+      name: k === 'male' ? 'Male' : 'Female',
+      data: sexByAge[k],
+      barMaxWidth: 26,
+      barGap: '12%',
+      itemStyle: { color: col[k], borderRadius: [4, 4, 0, 0] },
+      label: { show: true, position: 'top', ...t.label, formatter: (p: { value: number }) => compact(p.value) },
+    })),
+  };
+}
+
+/** Age-group composition per district, stacked; top 10 by youth unless showAll. */
+export function ageMixOption(districts: District[], selected: string | null, mode: Mode, showAll: boolean): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const sorted = [...districts].sort((a, b) => b.total - a.total);
+  let rows = showAll ? sorted : sorted.slice(0, 10);
+  const sel = sorted.find((d) => d.id === selected);
+  if (sel && !rows.includes(sel)) rows = [...rows.slice(0, 9), sel];
+  const keys = ['a16_20', 'a21_25', 'a26_30'] as const;
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 12, top: 30, bottom: 4, containLabel: true },
+    legend: { ...t.legend, top: 0, left: 0 },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'axis',
+      axisPointer: t.axisPointer,
+      formatter: (ps: { dataIndex: number }[]) => {
+        const d = rows[ps[0].dataIndex];
+        return tipTitle(d.name) + keys.map((k, i) => tipRow(AGE_COLORS[mode][i], AGE_GROUPS[i], `${fmt(d.age[k])} · ${pct(d.age[k], d.total)}`)).join('');
+      },
+    },
+    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => compact(v) } },
+    yAxis: {
+      type: 'category',
+      inverse: true,
+      data: rows.map((d) => d.name),
+      ...t.axis,
+      axisLabel: {
+        ...t.axis.axisLabel,
+        color: t.c.ink2,
+        fontWeight: (v: string) => (sel && v === sel.name ? 600 : 400),
+      },
+    },
+    series: keys.map((k, i) => ({
+      type: 'bar',
+      name: AGE_GROUPS[i],
+      stack: 'age',
+      barMaxWidth: 14,
+      cursor: 'pointer',
+      data: rows.map((d) => ({ value: d.age[k], itemStyle: { opacity: selected === null || d.id === selected ? 1 : 0.45 } })),
+      itemStyle: { color: AGE_COLORS[mode][i], borderRadius: i === 2 ? [0, 4, 4, 0] : 0 },
+    })),
+  };
+}
