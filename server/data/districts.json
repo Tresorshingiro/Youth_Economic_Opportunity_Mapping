@@ -1,0 +1,152 @@
+[
+  {
+    "id": "11",
+    "name": "Nyarugenge",
+    "province": "City of Kigali"
+  },
+  {
+    "id": "12",
+    "name": "Gasabo",
+    "province": "City of Kigali"
+  },
+  {
+    "id": "13",
+    "name": "Kicukiro",
+    "province": "City of Kigali"
+  },
+  {
+    "id": "21",
+    "name": "Nyanza",
+    "province": "Southern Province"
+  },
+  {
+    "id": "22",
+    "name": "Gisagara",
+    "province": "Southern Province"
+  },
+  {
+    "id": "23",
+    "name": "Nyaruguru",
+    "province": "Southern Province"
+  },
+  {
+    "id": "24",
+    "name": "Huye",
+    "province": "Southern Province"
+  },
+  {
+    "id": "25",
+    "name": "Nyamagabe",
+    "province": "Southern Province"
+  },
+  {
+    "id": "26",
+    "name": "Ruhango",
+    "province": "Southern Province"
+  },
+  {
+    "id": "27",
+    "name": "Muhanga",
+    "province": "Southern Province"
+  },
+  {
+    "id": "28",
+    "name": "Kamonyi",
+    "province": "Southern Province"
+  },
+  {
+    "id": "31",
+    "name": "Karongi",
+    "province": "Western Province"
+  },
+  {
+    "id": "32",
+    "name": "Rutsiro",
+    "province": "Western Province"
+  },
+  {
+    "id": "33",
+    "name": "Rubavu",
+    "province": "Western Province"
+  },
+  {
+    "id": "34",
+    "name": "Nyabihu",
+    "province": "Western Province"
+  },
+  {
+    "id": "35",
+    "name": "Ngororero",
+    "province": "Western Province"
+  },
+  {
+    "id": "36",
+    "name": "Rusizi",
+    "province": "Western Province"
+  },
+  {
+    "id": "37",
+    "name": "Nyamasheke",
+    "province": "Western Province"
+  },
+  {
+    "id": "41",
+    "name": "Rulindo",
+    "province": "Northern Province"
+  },
+  {
+    "id": "42",
+    "name": "Gakenke",
+    "province": "Northern Province"
+  },
+  {
+    "id": "43",
+    "name": "Musanze",
+    "province": "Northern Province"
+  },
+  {
+    "id": "44",
+    "name": "Burera",
+    "province": "Northern Province"
+  },
+  {
+    "id": "45",
+    "name": "Gicumbi",
+    "province": "Northern Province"
+  },
+  {
+    "id": "51",
+    "name": "Rwamagana",
+    "province": "Estern Province"
+  },
+  {
+    "id": "52",
+    "name": "Nyagatare",
+    "province": "Estern Province"
+  },
+  {
+    "id": "53",
+    "name": "Gatsibo",
+    "province": "Estern Province"
+  },
+  {
+    "id": "54",
+    "name": "Kayonza",
+    "province": "Estern Province"
+  },
+  {
+    "id": "55",
+    "name": "Kirehe",
+    "province": "Estern Province"
+  },
+  {
+    "id": "56",
+    "name": "Ngoma",
+    "province": "Estern Province"
+  },
+  {
+    "id": "57",
+    "name": "Bugesera",
+    "province": "Estern Province"
+  }
+]
