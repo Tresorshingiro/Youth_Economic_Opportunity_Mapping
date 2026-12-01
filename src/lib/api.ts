@@ -25,10 +25,18 @@ export function setAuthExpiredHandler(fn: (() => void) | null): void {
   onExpired = fn;
 }
 
-function expired(): never {
+/** Tell the auth layer the session is gone (used by data calls and the map interceptor). */
+export function notifyAuthExpired(): void {
   onExpired?.();
+}
+
+function expired(): never {
+  notifyAuthExpired();
   throw new AuthExpiredError();
 }
+
+/** No single GeoHub call may hold the page longer than this. */
+const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
  * GET an ArcGIS REST endpoint as JSON. ArcGIS reports most failures as HTTP 200
@@ -36,7 +44,7 @@ function expired(): never {
  */
 export async function arcgisJson<T>(url: string, params: Record<string, string>): Promise<T> {
   const qs = new URLSearchParams({ ...params, f: 'json' });
-  const res = await fetch(`${url}?${qs}`, { credentials: 'same-origin' });
+  const res = await fetch(`${url}?${qs}`, { credentials: 'same-origin', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (res.status === 401) expired();
   const body = (await res.json().catch(() => ({}))) as { error?: { code?: number; message?: string } | string };
   if (body && typeof body.error === 'object' && body.error) {

@@ -83,6 +83,16 @@ export function summarize(districts: District[], selectedId: string | null): You
   };
 }
 
+/**
+ * The province filter to use once a district is selected: if the district lies
+ * outside the chosen province, widen to all provinces, so labels and numbers agree.
+ */
+export function provinceForSelection(province: string, selectedId: string | null, districts: District[]): string {
+  if (province === 'all' || !selectedId) return province;
+  const d = districts.find((x) => x.id === selectedId);
+  return d && d.province !== province ? 'all' : province;
+}
+
 /** Quantile class breaks: k-1 inner thresholds, ascending. */
 export function classBreaks(values: number[], k = 5): number[] {
   if (!values.length) return [];

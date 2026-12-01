@@ -49,6 +49,12 @@ describe('arcgisJson', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('gives every request a timeout so one stalled layer cannot hang the page (review #3)', async () => {
+    const f = mockFetch({ body: { ok: 1 } });
+    await arcgisJson('/x', {});
+    expect(f.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+  });
+
   it('surfaces other ArcGIS errors by message', async () => {
     mockFetch({ body: { error: { code: 400, message: 'Invalid query' } } });
     await expect(arcgisJson('/x', {})).rejects.toThrow('Invalid query');

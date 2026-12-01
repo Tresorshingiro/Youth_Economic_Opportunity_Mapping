@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere } from './sectors';
+import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere, popupSpec } from './sectors';
 
 const NEVER_DISPLAY = [
   // FDA Industries
@@ -32,6 +32,27 @@ describe('LAYERS', () => {
 
   it('puts Bralirwa under beverage retail', () => {
     expect(LAYERS.find((l) => l.source.kind === 'service' && l.source.id === 2)?.sector).toBe('beverage');
+  });
+});
+
+describe('popupSpec (review #8)', () => {
+  it('normalises trade centre yes/no answers instead of showing raw values', () => {
+    const spec = popupSpec(LAYERS.find((l) => l.key === 'trade-centres')!);
+    for (const f of ['covered', 'paved']) {
+      expect(spec.fieldInfos.map((x) => x.fieldName)).toContain(`expression/${f}`);
+      expect(spec.fieldInfos.map((x) => x.fieldName)).not.toContain(f);
+      expect(spec.expressionInfos.find((e) => e.name === f)?.expression).toMatch(/Lower\(Trim/);
+    }
+  });
+
+  it('shows the survey status in food basket popups', () => {
+    const spec = popupSpec(LAYERS.find((l) => l.key === 'food-basket')!);
+    expect(spec.fieldInfos.map((x) => x.fieldName)).toContain('survey_status');
+  });
+
+  it('still reads the raw fields it normalises', () => {
+    const spec = popupSpec(LAYERS.find((l) => l.key === 'trade-centres')!);
+    expect(spec.outFields).toEqual(expect.arrayContaining(['covered', 'paved', 'tradename']));
   });
 });
 

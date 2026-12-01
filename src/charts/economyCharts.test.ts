@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coverageOption, cropsOption, industryOption, layerOption, sectorOption, topDistrictsOption } from './economyCharts';
+import { coverageOption, cropsOption, foodBasketByDistrictOption, industryOption, layerOption, sectorOption, topDistrictsOption } from './economyCharts';
 import { SECTOR_COLORS } from '../theme';
 import type { SectorId } from '../config/sectors';
 import type { FoodBasketProps } from '../lib/api';
@@ -57,6 +57,22 @@ describe('industryOption', () => {
     ) as unknown as { yAxis: { data: string[] }; series: { data: { value: number; employees: number }[] }[] };
     expect(o.yAxis.data).toEqual(['Cereals', 'Dairy']);
     expect(o.series[0].data[0]).toMatchObject({ value: 2, employees: 15 });
+  });
+});
+
+describe('foodBasketByDistrictOption (review #8)', () => {
+  const pt = (district_id: string, area_ha?: number): Feature<Point, FoodBasketProps> => ({
+    type: 'Feature', geometry: { type: 'Point', coordinates: [30, -2] }, properties: { district_id, area_ha, surveyed: true },
+  });
+  const names = new Map([['11', 'Nyarugenge'], ['12', 'Gasabo']]);
+
+  it('ranks districts by number of sites and carries hectares', () => {
+    const o = foodBasketByDistrictOption([pt('12', 5), pt('12', 2), pt('11', 40)], names, null, 'light') as unknown as {
+      yAxis: { data: string[] }; series: { data: { value: number; hectares: number }[] }[];
+    };
+    expect(o.yAxis.data).toEqual(['Gasabo', 'Nyarugenge']);
+    expect(o.series[0].data[0]).toMatchObject({ value: 2, hectares: 7 });
+    expect(o.series[0].data[1]).toMatchObject({ value: 1, hectares: 40 });
   });
 });
 

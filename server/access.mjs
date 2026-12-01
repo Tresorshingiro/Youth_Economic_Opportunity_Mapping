@@ -17,12 +17,26 @@ import { join, resolve } from 'node:path';
 const COOKIE = 'yeom_session';
 const SERVER_PROXY_BASE = '/api/portal/srv';
 
-/** Paths below SERVER_URL that may be proxied. Anything else is a 403. */
-const ALLOWED = /^\/rest\/info$|^\/rest\/services\/Hosted\/(youth_district|Youth_Opportunities)\/FeatureServer(\/[A-Za-z0-9_]+)*\/?$/;
+/**
+ * Read-only allowlist below SERVER_URL: server info, service and layer
+ * metadata, and queries. Edit operations (applyEdits, deleteFeatures, …) and
+ * everything else are a 403.
+ */
+const SERVICE = '\\/rest\\/services\\/Hosted\\/(?:youth_district|Youth_Opportunities)\\/FeatureServer';
+const META = new RegExp(`^(?:\\/rest\\/info|${SERVICE}(?:\\/layers|\\/\\d+)?)\\/?$`);
+const QUERY = new RegExp(`^${SERVICE}(?:\\/\\d+)?\\/query\\/?$`);
+
+/** Output formats that never render an HTML Services Directory page (which embeds the token in links). */
+const FORMATS = new Set(['json', 'pjson', 'pbf', 'geojson']);
+
+const UPSTREAM_TIMEOUT_MS = 30_000;
+const MAX_BODY = 64 * 1024;
 
 // Response headers that must not be forwarded: framing/transport policy of the
-// upstream, cookies, and length/encoding headers that no longer describe the body.
+// upstream, cookies, redirects (their URL can carry the token), and
+// length/encoding headers that no longer describe the body.
 const SKIP_HEADERS = new Set([
+  'location',
   'set-cookie',
   'strict-transport-security',
   'content-security-policy',
@@ -43,9 +57,19 @@ function serverUrl() {
   return (process.env.SERVER_URL || portalUrl().replace(/\/portal$/, '/server')).replace(/\/$/, '');
 }
 
+const PLACEHOLDER_SECRET = 'change-this-in-production';
+
+/** Production entry points call this before listening: no real secret, no server. */
+export function assertSessionSecret(env = process.env) {
+  const s = env.SESSION_SECRET;
+  if (!s || s === PLACEHOLDER_SECRET || s.length < 24) {
+    throw new Error('SESSION_SECRET must be set to a random value of at least 24 characters (openssl rand -base64 32).');
+  }
+}
+
 function secretKey() {
   const s = process.env.SESSION_SECRET;
-  if (!s || s === 'change-this-in-production') {
+  if (!s || s === PLACEHOLDER_SECRET) {
     if (isProd()) throw new Error('SESSION_SECRET must be set to a real value in production');
     return crypto.createHash('sha256').update('yeom-dev-secret').digest();
   }
@@ -87,18 +111,29 @@ function parseCookies(header = '') {
       .filter(Boolean)
       .map((p) => {
         const i = p.indexOf('=');
-        return i === -1 ? [p, ''] : [p.slice(0, i), decodeURIComponent(p.slice(i + 1))];
+        if (i === -1) return [p, ''];
+        // A malformed cookie set by some other app on this host must not break ours.
+        try {
+          return [p.slice(0, i), decodeURIComponent(p.slice(i + 1))];
+        } catch {
+          return [p.slice(0, i), ''];
+        }
       }),
   );
 }
 
 const readSession = (req) => unseal(parseCookies(req.headers.cookie)[COOKIE]);
 
-/** Localhost is a secure context already; elsewhere in production the cookie is Secure. */
+/**
+ * Secure whenever the request arrived over HTTPS (directly or via a proxy), and
+ * always in production off localhost. Plain-http localhost is a secure context
+ * already, and browsers drop Secure cookies there.
+ */
 function wantSecureCookie(req) {
   const host = String(req.headers.host || '').split(':')[0];
   const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-  return isProd() && !isLocal;
+  const overHttps = req.headers['x-forwarded-proto'] === 'https' || Boolean(req.socket && req.socket.encrypted);
+  return overHttps || (isProd() && !isLocal);
 }
 
 function setSessionCookie(res, req, payload, maxAgeSec) {
@@ -171,8 +206,8 @@ async function hydrateUser(fetchImpl, token, referer) {
   }
 }
 
-/** Normalise a proxied path; null when it escapes or is not allowlisted. */
-function allowedPath(rawPath) {
+/** Classify a proxied path: 'meta', 'query', or null when it escapes or is not allowlisted. */
+function routeKind(rawPath) {
   let decoded;
   try {
     decoded = decodeURIComponent(rawPath);
@@ -181,41 +216,65 @@ function allowedPath(rawPath) {
   }
   if (decoded.includes('..') || decoded.includes('\\')) return null;
   const path = decoded.replace(/\/{2,}/g, '/');
-  return ALLOWED.test(path) ? path : null;
+  if (QUERY.test(path)) return { kind: 'query', path };
+  if (META.test(path)) return { kind: 'meta', path };
+  return null;
 }
 
-async function proxy(fetchImpl, req, res, session, path, search) {
-  const target = new URL(`${serverUrl()}${path}`);
-  new URLSearchParams(search).forEach((v, k) => {
-    if (k !== 'token') target.searchParams.append(k, v);
-  });
-  target.searchParams.set('token', session.token);
+async function readFormBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > MAX_BODY) return null;
+    chunks.push(c);
+  }
+  return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+}
 
-  const headers = {
-    accept: req.headers.accept || '*/*',
-    referer: requestOrigin(req),
-  };
-  if (req.headers['content-type']) headers['content-type'] = req.headers['content-type'];
+async function proxy(fetchImpl, req, res, session, route, search) {
+  const isPost = req.method === 'POST';
+  if (!['GET', 'HEAD', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed' });
+  // Only queries may be posted (ArcGIS posts long ones); nothing else needs a body.
+  if (isPost && route.kind !== 'query') return sendJson(res, 405, { error: 'Method not allowed' });
 
-  const init = { method: req.method, headers, redirect: 'manual' };
-  if (req.method === 'POST') {
-    // ArcGIS sends long queries as form posts; strip any token the body carries.
-    const chunks = [];
-    for await (const c of req) chunks.push(c);
-    const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+  const query = new URLSearchParams(search);
+  query.delete('token');
+  let form = null;
+  if (isPost) {
+    form = await readFormBody(req);
+    if (!form) return sendJson(res, 413, { error: 'Request body too large' });
     form.delete('token');
-    form.set('token', session.token);
+  }
+
+  // Refuse HTML (the Services Directory writes the token into its links).
+  const carrier = form && form.has('f') ? form : query;
+  const f = (carrier.get('f') || 'json').toLowerCase();
+  if (!FORMATS.has(f)) return sendJson(res, 400, { error: 'Unsupported output format' });
+  carrier.set('f', f);
+
+  const target = new URL(`${serverUrl()}${route.path}`);
+  query.forEach((v, k) => target.searchParams.append(k, v));
+  if (form) form.set('token', session.token);
+  else target.searchParams.set('token', session.token);
+
+  const headers = { accept: req.headers.accept || '*/*', referer: requestOrigin(req) };
+  const init = { method: req.method, headers, redirect: 'manual', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) };
+  if (form) {
     init.body = form.toString();
     headers['content-type'] = 'application/x-www-form-urlencoded';
-  } else if (req.method !== 'GET' && req.method !== 'HEAD') {
-    return sendJson(res, 405, { error: 'Method not allowed' });
   }
 
   let upstream;
   try {
     upstream = await fetchImpl(target, init);
   } catch (err) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return sendJson(res, 504, { error: 'GeoHub did not respond in time.' });
     return sendJson(res, 502, { error: `Could not reach GeoHub: ${err.message}` });
+  }
+
+  if (/text\/html/i.test(upstream.headers.get('content-type') || '')) {
+    return sendJson(res, 502, { error: 'GeoHub returned an unexpected page.' });
   }
 
   res.statusCode = upstream.status;
@@ -223,6 +282,7 @@ async function proxy(fetchImpl, req, res, session, path, search) {
     if (!SKIP_HEADERS.has(key.toLowerCase())) res.setHeader(key, value);
   });
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   const buf = Buffer.from(await upstream.arrayBuffer());
   res.setHeader('Content-Length', buf.length);
   res.end(buf);
@@ -295,11 +355,13 @@ export function createAccessMiddleware({ fetchImpl = fetch, dataDir = 'server/da
         if (!session?.token) return sendJson(res, 401, { error: 'Not signed in' });
         // Inspect the raw request path: URL() would already have resolved "..".
         const rawPath = String(req.url).split('?')[0].slice(SERVER_PROXY_BASE.length) || '/';
-        const path = allowedPath(rawPath);
-        if (!path) return sendJson(res, 403, { error: 'This resource is not available through this app.' });
-        return await proxy(fetchImpl, req, res, session, path, url.search);
+        const route = routeKind(rawPath);
+        if (!route) return sendJson(res, 403, { error: 'This resource is not available through this app.' });
+        return await proxy(fetchImpl, req, res, session, route, url.search);
       }
     } catch (err) {
+      // Headers may already be out (e.g. a stream error mid-download): just end.
+      if (res.headersSent) return res.end();
       return sendJson(res, 500, { error: err.message });
     }
 

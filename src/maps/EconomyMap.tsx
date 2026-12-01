@@ -11,7 +11,8 @@ import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
 import PopupTemplate from '@arcgis/core/PopupTemplate';
 import Extent from '@arcgis/core/geometry/Extent';
 import type FeatureLayerView from '@arcgis/core/views/layers/FeatureLayerView';
-import { LAYERS, districtWhere, type LayerDef, type SectorId } from '../config/sectors';
+import { LAYERS, districtWhere, popupSpec, type LayerDef, type SectorId } from '../config/sectors';
+import { toMapGeoJson } from '../data/foodBasket';
 import { SERVICES, layerUrl, type FoodBasket } from '../lib/api';
 import { classBreaks } from '../data/youth';
 import { compact } from '../lib/format';
@@ -33,10 +34,12 @@ interface Props {
 }
 
 function popupFor(def: LayerDef): PopupTemplate {
+  const spec = popupSpec(def);
   return new PopupTemplate({
-    title: def.nameField ? `{${def.nameField}}` : def.title,
-    content: [{ type: 'fields', fieldInfos: def.popupFields.map((f) => ({ fieldName: f.field, label: f.label })) }],
-    outFields: [...def.popupFields.map((f) => f.field), ...(def.nameField ? [def.nameField] : []), 'district_id'],
+    title: spec.title,
+    content: [{ type: 'fields', fieldInfos: spec.fieldInfos }],
+    expressionInfos: spec.expressionInfos,
+    outFields: spec.outFields,
   });
 }
 
@@ -68,16 +71,6 @@ function clusters(sector: SectorId, mode: Mode) {
   };
 }
 
-/** GeoJSONLayer cannot hold array attributes; flatten them to readable text. */
-function flattenFoodBasket(fb: FoodBasket): string {
-  return JSON.stringify({
-    type: 'FeatureCollection',
-    features: fb.features.map((f) => ({
-      ...f,
-      properties: Object.fromEntries(Object.entries(f.properties).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : v])),
-    })),
-  });
-}
 
 export default function EconomyMap({ active, hiddenLayers, selected, onSelect, mode, view, foodBasket, densityCounts }: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -155,7 +148,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
     const mv = viewRef.current;
     if (!mv || !foodBasket || pointLayers.current.has('food-basket')) return;
     const def = LAYERS.find((l) => l.source.kind === 'foodBasket')!;
-    const url = URL.createObjectURL(new Blob([flattenFoodBasket(foodBasket)], { type: 'application/geo+json' }));
+    const url = URL.createObjectURL(new Blob([toMapGeoJson(foodBasket)], { type: 'application/geo+json' }));
     const layer = new GeoJSONLayer({
       url,
       title: def.title,

@@ -4,7 +4,7 @@ import EChart from '../components/EChart';
 import Segmented from '../components/Segmented';
 import SectorChips from '../components/SectorChips';
 import { ChartCard, FilterPill, KpiCard } from '../components/Cards';
-import { coverageOption, cropsOption, industryOption, layerOption, sectorOption, topDistrictsOption } from '../charts/economyCharts';
+import { coverageOption, cropsOption, foodBasketByDistrictOption, industryOption, layerOption, sectorOption, topDistrictsOption } from '../charts/economyCharts';
 import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere, type SectorId } from '../config/sectors';
 import { aggregate } from '../data/economy';
 import { useDistricts } from '../hooks/useDistricts';
@@ -76,6 +76,8 @@ export default function EconomyPage() {
   const covOpt = useMemo(() => coverageOption(summary.coverage, sel?.name ?? null, mode), [summary.coverage, sel, mode]);
   const indOpt = useMemo(() => industryOption(industries ?? [], mode), [industries, mode]);
   const cropOpt = useMemo(() => cropsOption(foodBasket?.features ?? [], selected, mode), [foodBasket, selected, mode]);
+  const districtNames = useMemo(() => new Map(districts.map((d) => [d.id, d.name])), [districts]);
+  const basketOpt = useMemo(() => foodBasketByDistrictOption(foodBasket?.features ?? [], districtNames, selected, mode), [foodBasket, districtNames, selected, mode]);
 
   const fdaCount = stats.find((s) => s.key === 'fda-industries');
   const banks = stats.find((s) => s.key === 'banks');
@@ -145,6 +147,12 @@ export default function EconomyPage() {
               ) : (
                 <EChart option={indOpt} height={230} label={`Food and beverage industries by category, ${scopeLabel}`} />
               )}
+            </ChartCard>
+          )}
+
+          {active.has('agriculture') && !hidden.has('food-basket') && foodBasket && (
+            <ChartCard title="Food basket sites by district" subtitle={`Sites and hectares · snapshot ${foodBasket.generatedFrom ?? ''} · click to filter`}>
+              <EChart option={basketOpt} height={Math.max(220, districtNames.size * 20 + 10)} label="Food basket sites and hectares per district" onClick={pickByName} />
             </ChartCard>
           )}
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classBreaks, classify, parseDistricts, summarize } from './youth';
+import { classBreaks, classify, parseDistricts, provinceForSelection, summarize } from './youth';
 
 // Nyarugenge and Gasabo are real rows from youth_district_population; Huye is a consistent fixture.
 const ROWS = [
@@ -63,6 +63,19 @@ describe('summarize', () => {
 
   it('falls back to all districts for an unknown selection', () => {
     expect(summarize(all, '77').total).toBe(558564);
+  });
+});
+
+describe('provinceForSelection (review #7)', () => {
+  const all = parseDistricts(ROWS);
+  it('keeps the province when the district is inside it', () => {
+    expect(provinceForSelection('City of Kigali', '12', all)).toBe('City of Kigali');
+  });
+  it('widens to all provinces when the district lies outside the chosen province', () => {
+    expect(provinceForSelection('Southern Province', '12', all)).toBe('all');
+  });
+  it('leaves the province alone when nothing is selected', () => {
+    expect(provinceForSelection('Southern Province', null, all)).toBe('Southern Province');
   });
 });
 

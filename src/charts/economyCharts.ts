@@ -170,7 +170,52 @@ export function coverageOption(coverage: EconomySummary['coverage'], selectedNam
   };
 }
 
-const SEASON_COLORS = { light: ['#16a34a', '#86efac', '#14532d'], dark: ['#4ade80', '#bbf7d0', '#15803d'] } as const;
+/** Food basket sites per district, with total hectares in the tooltip (spec §7a). */
+export function foodBasketByDistrictOption(
+  sites: Feature<Point, FoodBasketProps>[],
+  names: Map<string, string>,
+  selected: string | null,
+  mode: Mode,
+): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const color = sectorColor('agriculture', mode);
+  const by = new Map<string, { n: number; ha: number }>();
+  for (const s of sites) {
+    const id = s.properties.district_id;
+    if (!id) continue;
+    const e = by.get(id) ?? { n: 0, ha: 0 };
+    e.n += 1;
+    e.ha += Number(s.properties.area_ha) || 0;
+    by.set(id, e);
+  }
+  const rows = [...by].sort((a, b) => b[1].n - a[1].n);
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 48, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'axis',
+      axisPointer: t.axisPointer,
+      formatter: (ps: { dataIndex: number }[]) => {
+        const [id, v] = rows[ps[0].dataIndex];
+        return tipTitle(names.get(id) ?? id) + tipRow(color, 'Food basket sites', fmt(v.n)) + tipRow(color, 'Hectares', fmt(v.ha)) +
+          `<div style="color:${t.c.muted};margin-top:4px">Click to filter</div>`;
+      },
+    },
+    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => compact(v) } },
+    yAxis: { type: 'category', inverse: true, data: rows.map(([id]) => names.get(id) ?? id), ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
+    series: [{
+      type: 'bar',
+      barMaxWidth: 12,
+      cursor: 'pointer',
+      data: rows.map(([id, v]) => ({ value: v.n, hectares: v.ha, itemStyle: { opacity: selected === null || id === selected ? 1 : 0.4 } })),
+      itemStyle: { color, borderRadius: [0, 4, 4, 0] },
+      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => compact(p.value) },
+    }],
+  };
+}
+
+const SEASON_COLORS ={ light: ['#16a34a', '#86efac', '#14532d'], dark: ['#4ade80', '#bbf7d0', '#15803d'] } as const;
 
 /** Top 8 crops in the food basket sites, counted per season. */
 export function cropsOption(sites: Feature<Point, FoodBasketProps>[], selected: string | null, mode: Mode): EChartsCoreOption {

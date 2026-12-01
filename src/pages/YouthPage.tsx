@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import EChart from '../components/EChart';
 import Segmented from '../components/Segmented';
@@ -6,7 +6,7 @@ import { ChartCard, FilterPill, KpiCard, PendingCard } from '../components/Cards
 import { ageMixOption, ageOption, ageSexOption, districtRankOption, provinceOption } from '../charts/youthCharts';
 import { useDistricts } from '../hooks/useDistricts';
 import { useDistrictSelection } from '../hooks/useDistrictSelection';
-import { summarize } from '../data/youth';
+import { provinceForSelection, summarize } from '../data/youth';
 import { compact, fmt, pct } from '../lib/format';
 import { useTheme } from '../theme';
 import YouthMap, { type YouthMetric } from '../maps/YouthMap';
@@ -18,6 +18,13 @@ export default function YouthPage() {
   const [metric, setMetric] = useState<YouthMetric>('total');
   const [province, setProvince] = useState<string>('all');
   const [showAllMix, setShowAllMix] = useState(false);
+
+  // A district outside the chosen province (map click, chart click, or a shared link) widens the scope,
+  // so the labels and the numbers always describe the same place.
+  useEffect(() => {
+    const next = provinceForSelection(province, selected, districts);
+    if (next !== province) setProvince(next);
+  }, [province, selected, districts]);
 
   const provinces = useMemo(() => [...new Set(districts.map((d) => d.province))].sort(), [districts]);
   const scoped = useMemo(() => (province === 'all' ? districts : districts.filter((d) => d.province === province)), [districts, province]);

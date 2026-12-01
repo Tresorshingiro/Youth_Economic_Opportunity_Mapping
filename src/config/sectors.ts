@@ -91,6 +91,7 @@ export const LAYERS: LayerDef[] = [
   // Agriculture
   { key: 'food-basket', sector: 'agriculture', title: 'Food basket sites', source: { kind: 'foodBasket' }, nameField: 'site_name',
     popupFields: [
+      { field: 'survey_status', label: 'Survey' },
       { field: 'sector', label: 'Admin sector' },
       { field: 'cell', label: 'Cell' },
       { field: 'area_ha', label: 'Area (ha)' },
@@ -123,6 +124,38 @@ export const LAYERS: LayerDef[] = [
 ];
 
 export const sectorLabel = (id: SectorId) => SECTORS.find((s) => s.id === id)?.label ?? id;
+
+/**
+ * Fields whose raw values are inconsistent in GeoHub (`nO`, `?`, blanks) and are
+ * shown through a normalising Arcade expression instead (spec §12).
+ */
+const NORMALISED_YES_NO: Record<string, string[]> = { 'trade-centres': ['covered', 'paved'] };
+
+const yesNoExpression = (field: string) =>
+  `var v = Lower(Trim(DefaultValue($feature.${field}, ''))); ` +
+  `IIf(v == 'yes', 'Yes', IIf(v == 'no', 'No', 'Not recorded'))`;
+
+export interface PopupSpec {
+  title: string;
+  fieldInfos: { fieldName: string; label: string }[];
+  expressionInfos: { name: string; title: string; expression: string }[];
+  outFields: string[];
+}
+
+/** Plain description of a layer's popup; the map turns it into a PopupTemplate. */
+export function popupSpec(def: LayerDef): PopupSpec {
+  const normalised = new Set(NORMALISED_YES_NO[def.key] ?? []);
+  return {
+    title: def.nameField ? `{${def.nameField}}` : def.title,
+    fieldInfos: def.popupFields.map((f) => ({ fieldName: normalised.has(f.field) ? `expression/${f.field}` : f.field, label: f.label })),
+    expressionInfos: [...normalised].map((f) => ({
+      name: f,
+      title: def.popupFields.find((p) => p.field === f)?.label ?? f,
+      expression: yesNoExpression(f),
+    })),
+    outFields: [...def.popupFields.map((f) => f.field), ...(def.nameField ? [def.nameField] : []), 'district_id'],
+  };
+}
 
 /** SQL filter for one district. Only a two-digit id is accepted, so a tampered URL cannot inject SQL. */
 export function districtWhere(id: string | null): string {
