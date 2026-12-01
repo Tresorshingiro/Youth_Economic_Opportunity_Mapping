@@ -16,4 +16,6 @@ function accessServer(): Plugin {
 export default defineConfig({
   plugins: [react(), accessServer()],
   server: { port: 5173, strictPort: true },
+  // @arcgis/core ships large chunks by design; they load only after sign-in.
+  build: { chunkSizeWarningLimit: 2500 },
 });
