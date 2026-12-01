@@ -53,9 +53,11 @@ export function districtRankOption(districts: District[], selected: string | nul
   };
 }
 
-function donut(mode: Mode, data: { name: string; value: number; color: string }[], center: string): EChartsCoreOption {
+function donut(mode: Mode, data: { name: string; value: number; color: string }[], center: string, highlight: string | null = null): EChartsCoreOption {
   const t = chartTheme(mode);
   const total = data.reduce((s, d) => s + d.value, 0);
+  // With a slice chosen, the centre shows its share and the other slices fade.
+  const picked = highlight ? data.find((d) => d.name === highlight) : undefined;
   return {
     animationDuration: 300,
     tooltip: {
@@ -69,8 +71,8 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
       return `${n}  ${d ? pct(d.value, total, 0) : ''}`;
     } },
     title: {
-      text: compact(total),
-      subtext: center,
+      text: picked ? pct(picked.value, total, 0) : compact(total),
+      subtext: picked ? picked.name : center,
       left: '25%',
       top: '39%',
       textAlign: 'center',
@@ -84,13 +86,15 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
       avoidLabelOverlap: true,
       label: { show: false },
       itemStyle: { borderColor: t.c.card, borderWidth: 2, borderRadius: 4 },
-      data: data.map((d) => ({ name: d.name, value: d.value, itemStyle: { color: d.color } })),
+      data: data.map((d) => ({ name: d.name, value: d.value, itemStyle: { color: d.color, opacity: picked && d !== picked ? 0.25 : 1 } })),
     }],
   };
 }
 
-export function provinceOption(byProvince: { name: string; total: number }[], mode: Mode): EChartsCoreOption {
-  return donut(mode, byProvince.map((p, i) => ({ name: shortProvince(p.name), value: p.total, color: PROVINCE_COLORS[i % PROVINCE_COLORS.length] })), 'youth');
+/** National youth by province; province (a full name or 'all') is emphasised when chosen. */
+export function provinceOption(byProvince: { name: string; total: number }[], mode: Mode, province = 'all'): EChartsCoreOption {
+  return donut(mode, byProvince.map((p, i) => ({ name: shortProvince(p.name), value: p.total, color: PROVINCE_COLORS[i % PROVINCE_COLORS.length] })), 'youth',
+    province === 'all' ? null : shortProvince(province));
 }
 
 export function ageOption(byAge: [number, number, number] | number[], mode: Mode): EChartsCoreOption {

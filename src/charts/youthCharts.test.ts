@@ -90,3 +90,18 @@ describe('provinceOption legend (screenshot: labels ran into the donut)', () => 
     expect(legendLeft - centre).toBeGreaterThanOrEqual(24);
   });
 });
+describe('provinceOption with a province chosen', () => {
+  it('fades the other provinces and puts the chosen one in the centre', () => {
+    const o = provinceOption([{ name: 'Estern Province', total: 300 }, { name: 'City of Kigali', total: 100 }], 'light', 'City of Kigali') as unknown as {
+      series: { data: { name: string; itemStyle: { opacity: number } }[] }[];
+      title: { text: string; subtext: string };
+    };
+    expect(o.series[0].data.map((d) => d.itemStyle.opacity)).toEqual([0.25, 1]);
+    expect(o.title.text).toBe('25%');
+    expect(o.title.subtext).toBe('Kigali');
+  });
+  it('shows the national total when no province is chosen', () => {
+    const o = provinceOption([{ name: 'A', total: 300 }, { name: 'B', total: 100 }], 'light', 'all') as unknown as { title: { text: string; subtext: string } };
+    expect(o.title.subtext).toBe('youth');
+  });
+});

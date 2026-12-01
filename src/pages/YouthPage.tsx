@@ -34,7 +34,7 @@ export default function YouthPage() {
   const sel = districts.find((d) => d.id === selected) ?? null;
 
   const rankOpt = useMemo(() => districtRankOption(scoped, selected, mode), [scoped, selected, mode]);
-  const provOpt = useMemo(() => (national ? provinceOption(national.byProvince, mode) : {}), [national, mode]);
+  const provOpt = useMemo(() => (national ? provinceOption(national.byProvince, mode, province) : {}), [national, mode, province]);
   const ageOpt = useMemo(() => (summary ? ageOption(summary.byAge, mode) : {}), [summary, mode]);
   const sexOpt = useMemo(() => (summary ? ageSexOption(summary.sexByAge, mode) : {}), [summary, mode]);
   const mixOpt = useMemo(() => ageMixOption(scoped, selected, mode, showAllMix), [scoped, selected, mode, showAllMix]);
@@ -108,7 +108,7 @@ export default function YouthPage() {
           </ChartCard>
 
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-            <ChartCard title="Youth by province" subtitle="National" loading={loading}>
+            <ChartCard title="Youth by province" subtitle={province === 'all' ? 'National' : `National · ${province} share`} loading={loading}>
               <EChart option={provOpt} height={190} label="Youth population by province" />
             </ChartCard>
             <ChartCard title="Youth by age group" subtitle={scopeLabel} loading={loading}>
