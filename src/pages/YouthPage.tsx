@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import EChart from '../components/EChart';
 import Segmented from '../components/Segmented';
-import { ChartCard, FilterPill, KpiCard, PendingCard } from '../components/Cards';
+import { ChartCard, FilterPill, KpiCard } from '../components/Cards';
+import NationalIndicators from '../components/NationalIndicators';
 import { ageMixOption, ageOption, ageSexOption, districtRankOption, provinceOption } from '../charts/youthCharts';
 import { useDistricts } from '../hooks/useDistricts';
 import { useDistrictSelection } from '../hooks/useDistrictSelection';
@@ -128,12 +129,11 @@ export default function YouthPage() {
             <EChart option={mixOpt} height={Math.max(240, (showAllMix ? scoped.length : 10) * 24 + 40)} label="Age group composition per district" onClick={pickByName} />
           </ChartCard>
 
-          <div className="grid gap-4 md:grid-cols-2">
-            <PendingCard title="Education & qualifications" indicator="Qualifications, vocational skills and professional experience of youth. No GeoHub layer yet." />
-            <PendingCard title="Employment status" indicator="Employment, unemployment, underemployment and NEET rates. No GeoHub layer yet." />
-          </div>
+
         </div>
       </div>
+
+      <NationalIndicators province={province} mode={mode} />
     </div>
   );
 }

@@ -1,0 +1,114 @@
+import { useMemo } from 'react';
+import { Info } from 'lucide-react';
+import EChart from './EChart';
+import { ChartCard, KpiCard } from './Cards';
+import { activityOption, employersOption, internetOption, labourOption, neetEducationOption, provinceCompareOption, schoolRatesOption } from '../charts/statsCharts';
+import { shortProvince } from '../data/stats';
+import { useYouthStats } from '../hooks/useYouthStats';
+import { compact, fmt } from '../lib/format';
+import type { Mode } from '../theme';
+
+const p1 = (v: number | null | undefined) => (v === null || v === undefined ? '–' : `${v.toFixed(1)}%`);
+
+function Unavailable() {
+  return <p className="py-6 text-center text-sm text-muted">This table could not be loaded from GeoHub.</p>;
+}
+
+/**
+ * National (and provincial) youth indicators from the Ministry's statistics tables on
+ * GeoHub. Survey figures, so the district filter does not apply; a chosen province is
+ * highlighted where the table has provinces.
+ */
+export default function NationalIndicators({ province, mode }: { province: string; mode: Mode }) {
+  const s = useYouthStats();
+  const { labour, neet, education, ict, economy, population, loading } = s;
+  const highlight = province === 'all' ? null : shortProvince(province);
+
+  const labourOpt = useMemo(() => labourOption(labour?.rounds ?? [], mode), [labour, mode]);
+  const neetOpt = useMemo(() => neetEducationOption(neet?.byEducation ?? [], mode), [neet, mode]);
+  const literacyOpt = useMemo(
+    () => provinceCompareOption((education?.byProvince ?? []).map((r) => ({ province: r.province, now: r.literacy, before: r.literacyBefore })),
+      education?.national?.yearBefore ?? null, education?.national?.year ?? '', highlight, mode),
+    [education, highlight, mode],
+  );
+  const computerOpt = useMemo(
+    () => provinceCompareOption(ict?.byProvince ?? [], ict?.national.computerLiteracyBefore !== null ? '2018' : null, '2025', highlight, mode),
+    [ict, highlight, mode],
+  );
+  const internetOpt = useMemo(() => internetOption(ict?.internet ?? [], mode), [ict, mode]);
+  const ratesOpt = useMemo(() => schoolRatesOption(education?.rates ?? [], mode), [education, mode]);
+  const activityOpt = useMemo(() => activityOption(economy?.activities ?? [], mode), [economy, mode]);
+  const employersOpt = useMemo(() => employersOption(economy?.employers ?? [], mode), [economy, mode]);
+
+  const lit = education?.national;
+  const growth = population?.before && population.now ? ((population.now - population.before) / population.before) * 100 : null;
+
+  return (
+    <section className="space-y-4 pt-2" aria-labelledby="national-indicators">
+      <div className="flex flex-wrap items-end justify-between gap-2 border-t border-line pt-5">
+        <div>
+          <h2 id="national-indicators" className="text-lg font-semibold tracking-tight text-ink">National youth indicators</h2>
+          <p className="mt-0.5 max-w-3xl text-sm text-muted">
+            Survey figures from the Ministry's youth statistics tables on GeoHub.
+            {growth !== null && population?.now && <> Youth population: {compact(population.before!)} in EICV5 (2018), {compact(population.now)} in EICV7 (2025), {growth >= 0 ? '+' : ''}{growth.toFixed(0)}%.</>}
+          </p>
+        </div>
+        <p className="flex items-center gap-1.5 text-xs text-muted">
+          <Info size={13} aria-hidden /> National and provincial figures: not filtered by district{highlight ? `; ${highlight} highlighted` : ''}.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        <KpiCard accent loading={loading} label="Youth unemployment" value={p1(labour?.latest?.unemploymentRate)}
+          sub={labour?.latest ? `${labour.latest.period} · ${compact(labour.latest.labourForce)} in labour force` : 'Not available'} />
+        <KpiCard loading={loading} label="NEET youth" value={p1(neet?.latest?.rate)}
+          sub={neet?.latest ? `${compact(neet.latest.count)} youth · ${neet.latest.female}% female` : 'Not available'} />
+        <KpiCard loading={loading} label="Literacy" value={p1(lit?.literacy)}
+          sub={lit && lit.literacyBefore !== null ? `${(lit.literacy - lit.literacyBefore) >= 0 ? '+' : ''}${(lit.literacy - lit.literacyBefore).toFixed(1)} pts since ${lit.yearBefore}` : 'Not available'} />
+        <KpiCard loading={loading} label="Computer literacy" value={p1(ict?.national.computerLiteracy)}
+          sub={ict?.national.computerLiteracyBefore != null ? `${p1(ict.national.computerLiteracyBefore)} in 2018` : 'Not available'} />
+        <KpiCard loading={loading} label="Internet use" value={p1(ict?.national.internetUse)}
+          sub={ict?.internet.length ? ict.internet.map((r) => `${r.pct}% ${r.area.toLowerCase()}`).join(' · ') : 'Not available'} />
+        <KpiCard loading={loading} label="Below poverty line" value={p1(neet?.poverty.youthBelowLine)}
+          sub={neet?.poverty.youthExtreme != null ? `${neet.poverty.youthExtreme}% in extreme poverty` : 'Not available'} />
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <ChartCard title="Labour force status" subtitle={labour?.rounds.length ? `Youth 16–30 · ${labour.rounds.map((r) => r.period).join(' vs ')}` : 'Youth 16–30'} loading={loading}>
+          {labour ? <EChart option={labourOpt} height={230} label="Youth by labour force status, by survey round" /> : <Unavailable />}
+        </ChartCard>
+
+        <ChartCard title="NEET youth by education" subtitle={neet?.latest ? `Not in employment, education or training · ${neet.latest.period}` : 'Not in employment, education or training'} loading={loading}>
+          {neet ? <EChart option={neetOpt} height={230} label="Share of NEET youth by education level" /> : <Unavailable />}
+        </ChartCard>
+
+        <ChartCard title="Main activity of working youth" subtitle="Share of employed youth by sector and sex · EICV7" loading={loading}>
+          {economy ? <EChart option={activityOpt} height={230} label="Main economic activity of working youth, by sex" /> : <Unavailable />}
+        </ChartCard>
+
+        <ChartCard title="Literacy by province" subtitle={lit ? `${lit.yearBefore ?? ''}${lit.yearBefore ? ' vs ' : ''}${lit.year}${highlight ? ` · ${highlight} highlighted` : ''}` : ''} loading={loading}>
+          {education ? <EChart option={literacyOpt} height={250} label="Youth literacy rate by province" /> : <Unavailable />}
+        </ChartCard>
+
+        <ChartCard title="Computer literacy by province" subtitle={`2018 vs 2025${highlight ? ` · ${highlight} highlighted` : ''}`} loading={loading}>
+          {ict ? <EChart option={computerOpt} height={250} label="Youth computer literacy by province" /> : <Unavailable />}
+        </ChartCard>
+
+        <ChartCard title="Internet use" subtitle="Youth using the internet · 2025" loading={loading}>
+          {ict ? <EChart option={internetOpt} height={250} label="Youth internet use, urban and rural" /> : <Unavailable />}
+        </ChartCard>
+
+        <ChartCard title="School progression" subtitle="Promotion, repetition and dropout rates by level · 2025" loading={loading} className="xl:col-span-2">
+          {education ? <EChart option={ratesOpt} height={230} label="Promotion, repetition and dropout rates by school level" /> : <Unavailable />}
+        </ChartCard>
+
+        <ChartCard title="Who employs working youth" subtitle="EICV7" loading={loading}>
+          {economy ? <EChart option={employersOpt} height={230} label="Share of working youth by employer type" /> : <Unavailable />}
+        </ChartCard>
+      </div>
+      {s.failed.length > 0 && !loading && (
+        <p className="text-xs text-muted">Some tables could not be loaded ({s.failed.join(', ')}); their cards are empty. {fmt(6 - s.failed.length)} of 6 loaded.</p>
+      )}
+    </section>
+  );
+}

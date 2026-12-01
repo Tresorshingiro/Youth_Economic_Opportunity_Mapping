@@ -74,3 +74,19 @@ describe('ageOption / provinceOption', () => {
     expect(o.series[0].data).toHaveLength(2);
   });
 });
+
+describe('provinceOption legend (screenshot: labels ran into the donut)', () => {
+  it('uses short province names and keeps the legend clear of the ring', () => {
+    const o = provinceOption([{ name: 'Estern Province', total: 3 }, { name: 'City of Kigali', total: 2 }], 'light') as unknown as {
+      series: { data: { name: string }[]; center: string[]; radius: string[] }[];
+      legend: { left?: string; right?: unknown };
+    };
+    expect(o.series[0].data.map((d) => d.name)).toEqual(['Eastern', 'Kigali']);
+    expect(o.legend.right).toBeUndefined();
+    const legendLeft = parseFloat(o.legend.left!);
+    const centre = parseFloat(o.series[0].center[0]);
+    // The ring's outer radius is a share of half the smaller side; on these cards (height < width) it stays
+    // well inside 22% of the width, so the legend must start at least that far right of the centre.
+    expect(legendLeft - centre).toBeGreaterThanOrEqual(24);
+  });
+});

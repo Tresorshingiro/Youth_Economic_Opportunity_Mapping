@@ -128,6 +128,19 @@ describe('proxy', () => {
     expect(stub.calls.some((c) => c.url.pathname.includes('/Hosted/Other'))).toBe(false);
   });
 
+  it('allows the six youth statistics tables used by the Ministry dashboard (query only)', async () => {
+    const stub = portalStub();
+    const mw = createAccessMiddleware(stub);
+    const cookie = await signIn(mw);
+    for (const s of ['population_characteristics', 'labor_force', 'economic_activity', 'education', 'neet', 'internet_ict']) {
+      const ok = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${s}/FeatureServer/0/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(ok.res.statusCode, s).not.toBe(403);
+      const edit = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${s}/FeatureServer/0/applyEdits?f=json`, headers: { cookie } }));
+      expect(edit.res.statusCode, `${s} edits`).toBe(403);
+    }
+    expect(stub.calls.some((c) => c.url.pathname.includes('/Hosted/neet/FeatureServer/0/query'))).toBe(true);
+  });
+
   it('rejects path traversal out of the allowlist', async () => {
     const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);

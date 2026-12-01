@@ -187,16 +187,20 @@ describe('map controls', () => {
 });
 
 describe('YouthMap province filter', () => {
-  it('shows only the chosen province on the map', async () => {
+  const d = (id: string, province: string) => ({ id, name: id, province, total: 1, age: { a16_20: 0, a21_25: 0, a26_30: 0 }, male: 0, female: 0,
+    sexByAge: { male: [0, 0, 0] as [number, number, number], female: [0, 0, 0] as [number, number, number] }, youthPct: 0 });
+  const districts = [d('11', 'City of Kigali'), d('12', 'City of Kigali'), d('51', 'Eastern Province')];
+
+  it('shows only the chosen province on the map, by district id (names in GeoHub are misspelt)', async () => {
     fake.instances.length = 0;
-    const { rerender } = render(<YouthMap districts={[]} metric="total" selected={null} province="City of Kigali" onSelect={() => {}} mode="light" />);
+    const { rerender } = render(<YouthMap districts={districts} metric="total" selected={null} province="City of Kigali" onSelect={() => {}} mode="light" />);
     await flush();
     const layer = fake.instances.find((l) => l.props.title === 'Youth population by district')!;
-    expect(layer.definitionExpression).toBe("province = 'City of Kigali'");
-    rerender(<YouthMap districts={[]} metric="total" selected={null} province="O'Brien" onSelect={() => {}} mode="light" />);
+    expect(layer.definitionExpression).toBe("district_id IN ('11','12')");
+    rerender(<YouthMap districts={districts} metric="total" selected={null} province="Eastern Province" onSelect={() => {}} mode="light" />);
     await flush();
-    expect(layer.definitionExpression).toBe("province = 'O''Brien'");
-    rerender(<YouthMap districts={[]} metric="total" selected={null} province="all" onSelect={() => {}} mode="light" />);
+    expect(layer.definitionExpression).toBe("district_id IN ('51')");
+    rerender(<YouthMap districts={districts} metric="total" selected={null} province="all" onSelect={() => {}} mode="light" />);
     await flush();
     expect(layer.definitionExpression).toBe('1=1');
   });

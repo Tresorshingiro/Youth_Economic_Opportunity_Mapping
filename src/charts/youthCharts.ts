@@ -3,6 +3,7 @@ import { AGE_GROUPS, type District } from '../data/youth';
 import { compact, fmt, pct } from '../lib/format';
 import type { Mode } from '../theme';
 import { FONT, chartTheme, escapeHtml, tipRow, tipTitle } from './base';
+import { shortProvince } from '../data/stats';
 
 /** Ordinal cobalt steps for the three age groups (youngest lightest). */
 export const AGE_COLORS = {
@@ -62,14 +63,15 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
       trigger: 'item',
       formatter: (p: { name: string; value: number; color: string }) => tipTitle(p.name) + tipRow(p.color, 'Youth', fmt(p.value)) + tipRow(p.color, 'Share', pct(p.value, total)),
     },
-    legend: { ...t.legend, orient: 'vertical', right: 0, top: 'middle', formatter: (n: string) => {
+    // The legend starts to the right of the ring so labels never run into it.
+    legend: { ...t.legend, orient: 'vertical', left: '52%', top: 'middle', itemGap: 8, formatter: (n: string) => {
       const d = data.find((x) => x.name === n);
       return `${n}  ${d ? pct(d.value, total, 0) : ''}`;
     } },
     title: {
       text: compact(total),
       subtext: center,
-      left: '29%',
+      left: '25%',
       top: '39%',
       textAlign: 'center',
       textStyle: { color: t.c.ink, fontFamily: FONT, fontSize: 17, fontWeight: 600 },
@@ -77,8 +79,8 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
     },
     series: [{
       type: 'pie',
-      radius: ['56%', '80%'],
-      center: ['30%', '50%'],
+      radius: ['54%', '78%'],
+      center: ['26%', '50%'],
       avoidLabelOverlap: true,
       label: { show: false },
       itemStyle: { borderColor: t.c.card, borderWidth: 2, borderRadius: 4 },
@@ -88,7 +90,7 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
 }
 
 export function provinceOption(byProvince: { name: string; total: number }[], mode: Mode): EChartsCoreOption {
-  return donut(mode, byProvince.map((p, i) => ({ name: p.name, value: p.total, color: PROVINCE_COLORS[i % PROVINCE_COLORS.length] })), 'youth');
+  return donut(mode, byProvince.map((p, i) => ({ name: shortProvince(p.name), value: p.total, color: PROVINCE_COLORS[i % PROVINCE_COLORS.length] })), 'youth');
 }
 
 export function ageOption(byAge: [number, number, number] | number[], mode: Mode): EChartsCoreOption {

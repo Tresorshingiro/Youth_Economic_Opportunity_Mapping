@@ -30,7 +30,8 @@ export function parseDistricts(rows: Record<string, unknown>[]): District[] {
   return rows.map((r) => ({
     id: String(r.district_id ?? ''),
     name: String(r.district ?? ''),
-    province: String(r.province ?? ''),
+    // GeoHub spells one province "Estern Province".
+    province: String(r.province ?? '').replace(/^Estern\b/, 'Eastern'),
     total: n(r.total_youth_number),
     age: { a16_20: n(r.f16_20_pop), a21_25: n(r.f21_25_pop), a26_30: n(r.f26_30_pop) },
     male: n(r.male),

@@ -22,7 +22,7 @@ const SERVER_PROXY_BASE = '/api/portal/srv';
  * metadata, and queries. Edit operations (applyEdits, deleteFeatures, …) and
  * everything else are a 403.
  */
-const SERVICE = '\\/rest\\/services\\/Hosted\\/(?:youth_district|Youth_Opportunities)\\/FeatureServer';
+const SERVICE = '\\/rest\\/services\\/Hosted\\/(?:youth_district|Youth_Opportunities|population_characteristics|labor_force|economic_activity|education|neet|internet_ict)\\/FeatureServer';
 const META = new RegExp(`^(?:\\/rest\\/info|${SERVICE}(?:\\/layers|\\/\\d+)?)\\/?$`);
 const QUERY = new RegExp(`^${SERVICE}(?:\\/\\d+)?\\/query\\/?$`);
 

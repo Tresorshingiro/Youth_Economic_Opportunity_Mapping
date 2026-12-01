@@ -92,3 +92,10 @@ describe('classBreaks / classify', () => {
   });
   it('handles an empty list', () => expect(classBreaks([])).toEqual([]));
 });
+
+describe('parseDistricts province names', () => {
+  it('fixes the "Estern Province" typo in GeoHub', () => {
+    const [d] = parseDistricts([{ district_id: '51', district: 'Rwamagana', province: 'Estern Province' }]);
+    expect(d.province).toBe('Eastern Province');
+  });
+});

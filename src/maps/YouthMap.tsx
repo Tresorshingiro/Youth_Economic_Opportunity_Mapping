@@ -27,9 +27,11 @@ interface Props {
   mode: Mode;
 }
 
-/** SQL filter for one province (names come from GeoHub; quotes are escaped). */
-export function provinceWhere(province: string): string {
-  return province === 'all' ? '1=1' : `province = '${province.replace(/'/g, "''")}'`;
+/** Map filter for one province, by district id (ids are two digits, so this is safe SQL). */
+export function provinceWhere(province: string, districts: District[]): string {
+  if (province === 'all') return '1=1';
+  const ids = districts.filter((d) => d.province === province && /^\d{2}$/.test(d.id)).map((d) => `'${d.id}'`);
+  return ids.length ? `district_id IN (${ids.join(',')})` : '1=1';
 }
 
 const FIELD: Record<YouthMetric, string> = { total: 'total_youth_number', youthPct: 'youth_percentage' };
@@ -80,7 +82,7 @@ export default function YouthMap({ districts, metric, selected, province, onSele
       title: 'Youth population by district',
       // Lets the satellite imagery show through the district colours.
       opacity: 0.82,
-      definitionExpression: provinceWhere(province),
+      definitionExpression: provinceWhere(province, districts),
     });
     const map = new ArcGISMap({ basemap: makeBasemap(loadBasemapChoice()), layers: [layer] });
     const view = new MapView({
@@ -136,8 +138,8 @@ export default function YouthMap({ districts, metric, selected, province, onSele
 
   // The province filter applies to the map as well as the charts.
   useEffect(() => {
-    if (layerRef.current) layerRef.current.definitionExpression = provinceWhere(province);
-  }, [province]);
+    if (layerRef.current) layerRef.current.definitionExpression = provinceWhere(province, districts);
+  }, [province, districts]);
 
   // Highlight and zoom to the selection; zoom back out when it is cleared.
   useEffect(() => {
@@ -154,7 +156,7 @@ export default function YouthMap({ districts, metric, selected, province, onSele
           return;
         }
         const q = layer.createQuery();
-        q.where = provinceWhere(province);
+        q.where = provinceWhere(province, districts);
         const res = await layer.queryExtent(q).catch(() => null);
         if (res?.extent && !cancelled) view.goTo(res.extent.expand(1.1), { duration: 600 }).catch(() => undefined);
         return;
