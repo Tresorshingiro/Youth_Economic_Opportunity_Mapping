@@ -1,4 +1,5 @@
 import type { FeatureCollection, Point } from 'geojson';
+import type { DistrictShape } from './pointInPolygon';
 
 /** Feature services, reached only through this app's own proxy. */
 export const SERVICES = {
@@ -90,6 +91,36 @@ export async function countByDistrict(layer: string, where = '1=1'): Promise<Map
     out.set(String(id), Number(f.attributes.n) || 0);
   }
   return out;
+}
+
+/**
+ * Feature count per district for a layer that stores only the district name
+ * (FDA industries). Names are matched case-insensitively; unknown names are dropped.
+ */
+export async function countByDistrictName(layer: string, names: Map<string, string>): Promise<Map<string, number>> {
+  const idOf = new Map([...names].map(([id, name]) => [name.trim().toUpperCase(), id]));
+  const page = await arcgisJson<QueryResponse>(`${layer}/query`, {
+    where: '1=1',
+    groupByFieldsForStatistics: 'district',
+    outStatistics: JSON.stringify([{ statisticType: 'count', onStatisticField: 'objectid', outStatisticFieldName: 'n' }]),
+  });
+  const out = new Map<string, number>();
+  for (const f of page.features ?? []) {
+    const id = idOf.get(String(f.attributes.district ?? '').trim().toUpperCase());
+    if (id) out.set(id, (out.get(id) ?? 0) + (Number(f.attributes.n) || 0));
+  }
+  return out;
+}
+
+/** Simplified district outlines (WGS84) with their ids and names, for placing points that carry no district. */
+export async function fetchDistrictShapes(): Promise<DistrictShape[]> {
+  const page = await arcgisJson<{ features?: { attributes: Record<string, unknown>; geometry?: { rings?: number[][][] } }[] }>(
+    `${SERVICES.youth}/query`,
+    { where: '1=1', outFields: 'district_id,district', returnGeometry: 'true', outSR: '4326', maxAllowableOffset: '0.002' },
+  );
+  return (page.features ?? [])
+    .filter((f) => f.geometry?.rings)
+    .map((f) => ({ id: String(f.attributes.district_id), name: String(f.attributes.district ?? ''), rings: f.geometry!.rings! }));
 }
 
 export interface FoodBasketProps {

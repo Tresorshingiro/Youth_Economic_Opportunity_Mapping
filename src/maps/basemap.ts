@@ -2,15 +2,17 @@ import Basemap from '@arcgis/core/Basemap';
 import WebTileLayer from '@arcgis/core/layers/WebTileLayer';
 import type { Mode } from '../theme';
 
-/** Neutral key-free basemap that follows the app theme (CARTO Positron / Dark Matter). */
+/**
+ * Neutral key-free basemap that follows the app theme: Esri Light / Dark Gray Canvas
+ * tile services. (CARTO tiles now return an "API key required" watermark.)
+ */
 export function themedBasemap(mode: Mode): Basemap {
-  const style = mode === 'dark' ? 'dark_all' : 'light_all';
+  const style = mode === 'dark' ? 'World_Dark_Gray_Base' : 'World_Light_Gray_Base';
   return new Basemap({
     baseLayers: [
       new WebTileLayer({
-        urlTemplate: `https://{subDomain}.basemaps.cartocdn.com/${style}/{level}/{col}/{row}.png`,
-        subDomains: ['a', 'b', 'c', 'd'],
-        copyright: '© OpenStreetMap contributors © CARTO',
+        urlTemplate: `https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/${style}/MapServer/tile/{level}/{row}/{col}`,
+        copyright: 'Esri, HERE, Garmin, © OpenStreetMap contributors',
       }),
     ],
   });

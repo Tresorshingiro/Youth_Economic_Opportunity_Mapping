@@ -7,8 +7,20 @@ vi.mock('../lib/api', async (orig) => {
     ...real,
     countByDistrict: vi.fn(async (url: string) => {
       if (url.endsWith('/13')) throw new Error('timed out');
+      if (url.endsWith('/4') || url.endsWith('/5')) throw new Error('Field name [district_id] does not exist.');
       return new Map([['12', 3]]);
     }),
+    countByDistrictName: vi.fn(async () => new Map([['12', 92]])),
+    fetchDistrictShapes: vi.fn(async () => [
+      { id: '11', name: 'Nyarugenge', rings: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]] },
+      { id: '12', name: 'Gasabo', rings: [[[1, 0], [2, 0], [2, 1], [1, 1], [1, 0]]] },
+    ]),
+    queryAll: vi.fn(async () => [
+      { objectid: 1, longitude: 0.5, latitude: 0.5 },
+      { objectid: 2, longitude: 1.5, latitude: 0.5 },
+      { objectid: 3, longitude: 1.2, latitude: 0.2 },
+      { objectid: 4, longitude: 9, latitude: 9 },
+    ]),
     // The 4 MB snapshot is still downloading.
     fetchFoodBasket: vi.fn(() => new Promise(() => undefined)),
   };
@@ -16,13 +28,25 @@ vi.mock('../lib/api', async (orig) => {
 
 import { useLayerStats } from './useLayerStats';
 
-describe('useLayerStats (review #3)', () => {
-  it('finishes loading the GeoHub counts without waiting for the food basket download', async () => {
+describe('useLayerStats', () => {
+  it('finishes loading the GeoHub counts without waiting for the food basket download (review #3)', async () => {
     const { result } = renderHook(() => useLayerStats());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.stats.filter((s) => s.key !== 'food-basket')).toHaveLength(16);
     expect(result.current.stats.find((s) => s.key === 'restaurants')?.status).toBe('failed');
     expect(result.current.stats.find((s) => s.key === 'banks')?.byDistrict.get('12')).toBe(3);
     expect(result.current.foodBasket).toBeNull();
+  });
+
+  it('counts FDA industries by district name and garages by location', async () => {
+    const { result } = renderHook(() => useLayerStats());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const fda = result.current.stats.find((s) => s.key === 'fda-industries')!;
+    expect(fda.status).toBe('ok');
+    expect(fda.byDistrict.get('12')).toBe(92);
+    const garages = result.current.stats.find((s) => s.key === 'garages')!;
+    expect(garages.status).toBe('ok');
+    expect(Object.fromEntries(garages.byDistrict)).toEqual({ '11': 1, '12': 2 });
+    expect(result.current.pointIds.get('garages')?.get('12')).toEqual([2, 3]);
   });
 });

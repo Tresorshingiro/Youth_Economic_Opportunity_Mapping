@@ -11,7 +11,7 @@ import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
 import PopupTemplate from '@arcgis/core/PopupTemplate';
 import Extent from '@arcgis/core/geometry/Extent';
 import type FeatureLayerView from '@arcgis/core/views/layers/FeatureLayerView';
-import { LAYERS, districtWhere, popupSpec, type LayerDef, type SectorId } from '../config/sectors';
+import { LAYERS, districtWhere, layerWhere, popupSpec, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
 import { toMapGeoJson } from '../data/foodBasket';
 import { SERVICES, layerUrl, type FoodBasket } from '../lib/api';
 import { classBreaks } from '../data/youth';
@@ -31,6 +31,8 @@ interface Props {
   foodBasket: FoodBasket | null;
   /** Opportunities per district for the active layers (density view). */
   densityCounts: Map<string, number>;
+  /** What each layer needs to filter to one district (names, located object ids). */
+  whereCtx: WhereContext;
 }
 
 function popupFor(def: LayerDef): PopupTemplate {
@@ -72,7 +74,7 @@ function clusters(sector: SectorId, mode: Mode) {
 }
 
 
-export default function EconomyMap({ active, hiddenLayers, selected, onSelect, mode, view, foodBasket, densityCounts }: Props) {
+export default function EconomyMap({ active, hiddenLayers, selected, onSelect, mode, view, foodBasket, densityCounts, whereCtx }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<MapView | null>(null);
   const pointLayers = useRef(new Map<string, FeatureLayer | GeoJSONLayer>());
@@ -159,7 +161,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
       popupTemplate: popupFor(def),
       renderer: pointRenderer(def.sector, mode),
       featureReduction: clusters(def.sector, mode),
-      definitionExpression: districtWhere(selectedRef.current),
+      definitionExpression: layerWhere(def, selectedRef.current, whereCtx),
       visible: active.has(def.sector) && !hiddenLayers.has(def.key),
     });
     pointLayers.current.set(def.key, layer);
@@ -178,9 +180,11 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
 
   // District filter on every point layer.
   useEffect(() => {
-    const where = districtWhere(selected);
-    for (const layer of pointLayers.current.values()) layer.definitionExpression = where;
-  }, [selected, foodBasket]);
+    for (const def of LAYERS) {
+      const layer = pointLayers.current.get(def.key);
+      if (layer) layer.definitionExpression = layerWhere(def, selected, whereCtx);
+    }
+  }, [selected, foodBasket, whereCtx]);
 
   // Theme: basemap and symbol colours.
   useEffect(() => {

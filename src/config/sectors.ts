@@ -27,6 +27,11 @@ export interface LayerDef {
   source: { kind: 'service'; id: number } | { kind: 'foodBasket' };
   nameField: string | null;
   popupFields: PopupField[];
+  /**
+   * How a record is tied to a district: 'id' (district_id field, the default), 'name' (only a
+   * district name field), or 'point' (no admin fields at all: placed by its coordinates).
+   */
+  districtJoin?: 'id' | 'name' | 'point';
 }
 
 export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
@@ -76,7 +81,7 @@ export const LAYERS: LayerDef[] = [
     popupFields: [...WHERE, { field: 'territory', label: 'Territory' }] },
 
   // Industry
-  { key: 'fda-industries', sector: 'industry', title: 'Food & beverage industries (FDA)', source: svc(4), nameField: 'company_name',
+  { key: 'fda-industries', sector: 'industry', title: 'Food & beverage industries (FDA)', source: svc(4), nameField: 'company_name', districtJoin: 'name',
     popupFields: [
       { field: 'category', label: 'Category' },
       { field: 'productname', label: 'Product' },
@@ -114,7 +119,8 @@ export const LAYERS: LayerDef[] = [
     popupFields: [...WHERE, { field: 'comments', label: 'About' }] },
 
   // Transport & Services
-  { key: 'garages', sector: 'transport', title: 'Garages & mechanics', source: svc(5), nameField: 'descriptio', popupFields: WHERE },
+  { key: 'garages', sector: 'transport', title: 'Garages & mechanics', source: svc(5), nameField: 'descriptio', districtJoin: 'point',
+    popupFields: [{ field: 'category', label: 'Type' }] },
 
   // Development partners
   { key: 'ngo-offices', sector: 'partners', title: 'NGO offices', source: svc(11), nameField: 'descriptio',
@@ -153,7 +159,7 @@ export function popupSpec(def: LayerDef): PopupSpec {
       title: def.popupFields.find((p) => p.field === f)?.label ?? f,
       expression: yesNoExpression(f),
     })),
-    outFields: [...def.popupFields.map((f) => f.field), ...(def.nameField ? [def.nameField] : []), 'district_id'],
+    outFields: [...def.popupFields.map((f) => f.field), ...(def.nameField ? [def.nameField] : []), ...((def.districtJoin ?? 'id') === 'id' ? ['district_id'] : [])],
   };
 }
 
@@ -162,4 +168,27 @@ export function districtWhere(id: string | null): string {
   if (id === null) return '1=1';
   if (!/^\d{2}$/.test(id)) throw new Error(`Invalid district id: ${id}`);
   return `district_id = '${id}'`;
+}
+
+export interface WhereContext {
+  /** District id -> name. */
+  names: Map<string, string>;
+  /** Layer key -> district id -> object ids, for layers placed by location. */
+  pointIds: Map<string, Map<string, number[]>>;
+}
+
+/** SQL filter for one district that this particular layer can run. */
+export function layerWhere(def: LayerDef, id: string | null, ctx: WhereContext): string {
+  if (id === null) return '1=1';
+  const join = def.districtJoin ?? 'id';
+  if (join === 'id') return districtWhere(id);
+  if (!/^\d{2}$/.test(id)) throw new Error(`Invalid district id: ${id}`);
+  if (join === 'name') {
+    const name = ctx.names.get(id);
+    if (!name) return '1=0';
+    if (!/^[A-Za-z -]+$/.test(name)) throw new Error(`Unexpected district name: ${name}`);
+    return `UPPER(district) = '${name.toUpperCase()}'`;
+  }
+  const ids = ctx.pointIds.get(def.key)?.get(id) ?? [];
+  return ids.length ? `objectid IN (${ids.map((n) => Math.trunc(Number(n))).join(',')})` : '1=0';
 }

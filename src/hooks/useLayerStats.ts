@@ -1,23 +1,76 @@
 import { useEffect, useState } from 'react';
-import { LAYERS } from '../config/sectors';
+import { LAYERS, type LayerDef } from '../config/sectors';
 import type { LayerStats } from '../data/economy';
-import { AuthExpiredError, SERVICES, countByDistrict, fetchFoodBasket, type FoodBasket } from '../lib/api';
+import {
+  AuthExpiredError,
+  SERVICES,
+  countByDistrict,
+  countByDistrictName,
+  fetchDistrictShapes,
+  fetchFoodBasket,
+  queryAll,
+  type FoodBasket,
+} from '../lib/api';
+import { districtOfPoint, type DistrictShape } from '../lib/pointInPolygon';
 
-let statsCache: Promise<LayerStats[]> | null = null;
+/** Layer key -> district id -> object ids, for layers placed by location. */
+export type PointIds = Map<string, Map<string, number[]>>;
+
+interface ServiceResult {
+  stats: LayerStats[];
+  pointIds: PointIds;
+}
+
+let statsCache: Promise<ServiceResult> | null = null;
 let basketCache: Promise<FoodBasket> | null = null;
 
+const urlOf = (def: LayerDef) => `${SERVICES.opportunities}/${def.source.kind === 'service' ? def.source.id : 0}`;
+
+/** Place each record of a coordinates-only layer in the district it falls inside. */
+async function countByLocation(def: LayerDef, shapes: Promise<DistrictShape[]>): Promise<{ counts: Map<string, number>; ids: Map<string, number[]> }> {
+  const [rows, districts] = await Promise.all([queryAll(urlOf(def), '1=1', 'objectid,longitude,latitude'), shapes]);
+  const ids = new Map<string, number[]>();
+  for (const r of rows) {
+    const lon = Number(r.longitude);
+    const lat = Number(r.latitude);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    const d = districtOfPoint(lon, lat, districts);
+    if (d) ids.set(d, [...(ids.get(d) ?? []), Number(r.objectid)]);
+  }
+  return { counts: new Map([...ids].map(([d, list]) => [d, list.length])), ids };
+}
+
 /** One small statistics query per GeoHub layer, in parallel; a failure marks only that layer. */
-async function loadServiceStats(): Promise<LayerStats[]> {
+async function loadServiceStats(): Promise<ServiceResult> {
   const defs = LAYERS.filter((l) => l.source.kind === 'service');
+  let shapesP: Promise<DistrictShape[]> | null = null;
+  const shapes = () => (shapesP ??= fetchDistrictShapes());
+  const pointIds: PointIds = new Map();
+
   const results = await Promise.allSettled(
-    defs.map((l) => countByDistrict(`${SERVICES.opportunities}/${l.source.kind === 'service' ? l.source.id : 0}`)),
+    defs.map(async (def) => {
+      const join = def.districtJoin ?? 'id';
+      if (join === 'name') {
+        const names = new Map((await shapes()).map((s) => [s.id, s.name ?? '']));
+        return countByDistrictName(urlOf(def), names);
+      }
+      if (join === 'point') {
+        const { counts, ids } = await countByLocation(def, shapes());
+        pointIds.set(def.key, ids);
+        return counts;
+      }
+      return countByDistrict(urlOf(def));
+    }),
   );
   if (results.some((r) => r.status === 'rejected' && r.reason instanceof AuthExpiredError)) throw new AuthExpiredError();
-  return results.map((r, i) => ({
-    key: defs[i].key,
-    status: r.status === 'fulfilled' ? 'ok' : 'failed',
-    byDistrict: r.status === 'fulfilled' ? r.value : new Map(),
-  }));
+  return {
+    pointIds,
+    stats: results.map((r, i) => ({
+      key: defs[i].key,
+      status: r.status === 'fulfilled' ? 'ok' : 'failed',
+      byDistrict: r.status === 'fulfilled' ? r.value : new Map(),
+    })),
+  };
 }
 
 function basketStats(fb: FoodBasket): LayerStats {
@@ -34,8 +87,8 @@ function basketStats(fb: FoodBasket): LayerStats {
  * food basket snapshot load independently: the page is ready as soon as the
  * counts are in, and the food basket joins when its download finishes.
  */
-export function useLayerStats(): { stats: LayerStats[]; foodBasket: FoodBasket | null; loading: boolean } {
-  const [service, setService] = useState<LayerStats[]>([]);
+export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; foodBasket: FoodBasket | null; loading: boolean } {
+  const [service, setService] = useState<ServiceResult>({ stats: [], pointIds: new Map() });
   const [basket, setBasket] = useState<{ fb: FoodBasket; stats: LayerStats } | { failed: true } | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -64,5 +117,5 @@ export function useLayerStats(): { stats: LayerStats[]; foodBasket: FoodBasket |
   const foodBasket = basket && 'fb' in basket ? basket.fb : null;
   const extra: LayerStats[] =
     basket === null ? [] : 'fb' in basket ? [basket.stats] : [{ key: 'food-basket', status: 'failed', byDistrict: new Map() }];
-  return { stats: [...service, ...extra], foodBasket, loading };
+  return { stats: [...service.stats, ...extra], pointIds: service.pointIds, foodBasket, loading };
 }

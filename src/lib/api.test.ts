@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthExpiredError, arcgisJson, countByDistrict, layerUrl, queryAll, setAuthExpiredHandler } from './api';
+import { AuthExpiredError, arcgisJson, countByDistrict, countByDistrictName, fetchDistrictShapes, layerUrl, queryAll, setAuthExpiredHandler } from './api';
 
 function mockFetch(...bodies: Array<{ status?: number; body: unknown }>) {
   const fn = vi.fn();
@@ -71,6 +71,35 @@ describe('countByDistrict', () => {
     const url = String(f.mock.calls[0][0]);
     expect(url).toContain('/layer/0/query');
     expect(url).toContain('groupByFieldsForStatistics=district_id');
+  });
+});
+
+describe('countByDistrictName (layers that store the district name only)', () => {
+  it('groups by the name field and maps names to ids, ignoring case', async () => {
+    const f = mockFetch({
+      body: {
+        features: [
+          { attributes: { district: 'Nyagatare', n: 32 } },
+          { attributes: { district: 'NYAGATARE', n: 1 } },
+          { attributes: { district: 'Gasabo', n: 92 } },
+          { attributes: { district: 'Atlantis', n: 4 } },
+        ],
+      },
+    });
+    const counts = await countByDistrictName('/layer/4', new Map([['74', 'Nyagatare'], ['12', 'Gasabo']]));
+    expect(Object.fromEntries(counts)).toEqual({ '74': 33, '12': 92 });
+    expect(String(f.mock.calls[0][0])).toContain('groupByFieldsForStatistics=district');
+  });
+});
+
+describe('fetchDistrictShapes', () => {
+  it('returns each district outline in WGS84', async () => {
+    const f = mockFetch({ body: { features: [{ attributes: { district_id: '11', district: 'Nyarugenge' }, geometry: { rings: [[[30, -2], [30.1, -2], [30, -1.9], [30, -2]]] } }] } });
+    const shapes = await fetchDistrictShapes();
+    expect(shapes).toEqual([{ id: '11', name: 'Nyarugenge', rings: [[[30, -2], [30.1, -2], [30, -1.9], [30, -2]]] }]);
+    const url = String(f.mock.calls[0][0]);
+    expect(url).toContain('outSR=4326');
+    expect(url).toContain('returnGeometry=true');
   });
 });
 

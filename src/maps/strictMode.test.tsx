@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 // Minimal ArcGIS stand-ins: destroying a view rejects the pending loads of its layers,
 // exactly what happens when React StrictMode unmounts the first copy of a map in dev.
 const fake = vi.hoisted(() => {
+  const instances: Layer[] = [];
   class Layer {
     destroyed = false;
     visible = true;
@@ -15,6 +16,7 @@ const fake = vi.hoisted(() => {
     private loading: Promise<void>;
     constructor(public props: Record<string, unknown> = {}) {
       Object.assign(this, props);
+      instances.push(this);
       this.loading = new Promise<void>((res, rej) => (this.settle = { res, rej }));
       this.loading.catch(() => undefined);
       queueMicrotask(() => queueMicrotask(() => !this.destroyed && this.settle?.res()));
@@ -76,7 +78,7 @@ const fake = vi.hoisted(() => {
       Object.assign(this, p);
     }
   }
-  return { Layer, MapStub, View, Plain };
+  return { Layer, MapStub, View, Plain, instances };
 });
 
 vi.mock('../lib/arcgis', () => ({}));
@@ -100,6 +102,8 @@ const flush = () => act(async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
 });
 
+const ctx = { names: new Map([['12', 'Gasabo']]), pointIds: new Map([['garages', new Map([['12', [3, 7]]])]]) };
+
 describe('maps under React StrictMode (dev double mount)', () => {
   it('YouthMap does not cover a working map with the failure message', async () => {
     render(
@@ -115,10 +119,25 @@ describe('maps under React StrictMode (dev double mount)', () => {
     render(
       <StrictMode>
         <EconomyMap active={new Set(['finance'])} hiddenLayers={new Set()} selected={null} onSelect={() => {}} mode="light"
-          view="points" foodBasket={null} densityCounts={new Map()} />
+          view="points" foodBasket={null} densityCounts={new Map()} whereCtx={ctx} />
       </StrictMode>,
     );
     await flush();
     expect(screen.queryByText(/could not be drawn/i)).toBeNull();
+  });
+});
+
+describe('EconomyMap district filter', () => {
+  it('gives each layer a filter it can run (FDA by name, garages by object id)', async () => {
+    fake.instances.length = 0;
+    render(
+      <EconomyMap active={new Set(['industry', 'transport', 'finance'])} hiddenLayers={new Set()} selected="12" onSelect={() => {}} mode="light"
+        view="points" foodBasket={null} densityCounts={new Map()} whereCtx={ctx} />,
+    );
+    await flush();
+    const byTitle = (t: string) => fake.instances.find((l) => l.props.title === t)!;
+    expect(byTitle('Bank branches').definitionExpression).toBe("district_id = '12'");
+    expect(byTitle('Food & beverage industries (FDA)').definitionExpression).toBe("UPPER(district) = 'GASABO'");
+    expect(byTitle('Garages & mechanics').definitionExpression).toBe('objectid IN (3,7)');
   });
 });

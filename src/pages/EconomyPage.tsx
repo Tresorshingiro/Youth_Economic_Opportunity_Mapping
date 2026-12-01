@@ -5,7 +5,7 @@ import Segmented from '../components/Segmented';
 import SectorChips from '../components/SectorChips';
 import { ChartCard, FilterPill, KpiCard } from '../components/Cards';
 import { coverageOption, cropsOption, foodBasketByDistrictOption, industryOption, layerOption, sectorOption, topDistrictsOption } from '../charts/economyCharts';
-import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere, type SectorId } from '../config/sectors';
+import { LAYERS, PENDING_SECTORS, SECTORS, layerWhere, type SectorId, type WhereContext } from '../config/sectors';
 import { aggregate } from '../data/economy';
 import { useDistricts } from '../hooks/useDistricts';
 import { useDistrictSelection } from '../hooks/useDistrictSelection';
@@ -16,18 +16,21 @@ import { useTheme } from '../theme';
 import EconomyMap, { type EconomyView } from '../maps/EconomyMap';
 
 const FDA_LAYER = `${SERVICES.opportunities}/4`;
+const FDA_DEF = LAYERS.find((l) => l.key === 'fda-industries')!;
 const SECTOR_OF = new Map<string, SectorId>(LAYERS.map((l) => [l.key, l.sector]));
 
 export default function EconomyPage() {
   const { mode } = useTheme();
   const { districts, loading: districtsLoading } = useDistricts();
-  const { stats, foodBasket, loading: statsLoading } = useLayerStats();
+  const { stats, pointIds, foodBasket, loading: statsLoading } = useLayerStats();
   const [selected, select] = useDistrictSelection();
   const [active, setActive] = useState<Set<SectorId>>(() => new Set(SECTORS.filter((s) => s.defaultOn).map((s) => s.id)));
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [view, setView] = useState<EconomyView>('points');
   const [industries, setIndustries] = useState<{ category: unknown; employee: unknown }[] | null>(null);
   const loading = districtsLoading || statsLoading;
+  const districtNames = useMemo(() => new Map(districts.map((d) => [d.id, d.name])), [districts]);
+  const whereCtx = useMemo<WhereContext>(() => ({ names: districtNames, pointIds }), [districtNames, pointIds]);
 
   const toggle = <T,>(set: Set<T>, v: T) => {
     const next = new Set(set);
@@ -40,13 +43,15 @@ export default function EconomyPage() {
   useEffect(() => {
     let live = true;
     setIndustries(null);
-    queryAll(FDA_LAYER, districtWhere(selected), 'category,employee')
+    // FDA records carry a district name only; wait for the names before filtering by district.
+    if (selected && !whereCtx.names.size) return;
+    queryAll(FDA_LAYER, layerWhere(FDA_DEF, selected, whereCtx), 'category,employee')
       .then((rows) => live && setIndustries(rows as { category: unknown; employee: unknown }[]))
       .catch((e) => live && !(e instanceof AuthExpiredError) && setIndustries([]));
     return () => {
       live = false;
     };
-  }, [selected]);
+  }, [selected, whereCtx]);
 
   const summary = useMemo(() => aggregate(stats, active, selected, districts, hidden), [stats, active, selected, districts, hidden]);
   const national = useMemo(() => aggregate(stats, active, null, districts, hidden), [stats, active, districts, hidden]);
@@ -76,7 +81,6 @@ export default function EconomyPage() {
   const covOpt = useMemo(() => coverageOption(summary.coverage, sel?.name ?? null, mode), [summary.coverage, sel, mode]);
   const indOpt = useMemo(() => industryOption(industries ?? [], mode), [industries, mode]);
   const cropOpt = useMemo(() => cropsOption(foodBasket?.features ?? [], selected, mode), [foodBasket, selected, mode]);
-  const districtNames = useMemo(() => new Map(districts.map((d) => [d.id, d.name])), [districts]);
   const basketOpt = useMemo(() => foodBasketByDistrictOption(foodBasket?.features ?? [], districtNames, selected, mode), [foodBasket, districtNames, selected, mode]);
 
   const fdaCount = stats.find((s) => s.key === 'fda-industries');
@@ -122,7 +126,7 @@ export default function EconomyPage() {
             </div>
             <div className="flex-1">
               <EconomyMap active={active} hiddenLayers={hidden} selected={selected} onSelect={select} mode={mode} view={view}
-                foodBasket={foodBasket} densityCounts={densityCounts} />
+                foodBasket={foodBasket} densityCounts={densityCounts} whereCtx={whereCtx} />
             </div>
           </div>
         </div>

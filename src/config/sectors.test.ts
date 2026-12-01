@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere, popupSpec } from './sectors';
+import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere, layerWhere, popupSpec } from './sectors';
 
 const NEVER_DISPLAY = [
   // FDA Industries
@@ -63,6 +63,39 @@ describe('SECTORS', () => {
   it('lists the sectors still waiting for data', () => {
     expect(PENDING_SECTORS).toContain('Skills & Education');
     expect(PENDING_SECTORS).toContain('SACCOs & MFIs');
+  });
+});
+
+describe('layers without a district_id field (live GeoHub schema)', () => {
+  const fda = LAYERS.find((l) => l.key === 'fda-industries')!;
+  const garages = LAYERS.find((l) => l.key === 'garages')!;
+  const names = new Map([['12', 'Gasabo']]);
+
+  it('joins FDA industries by district name and garages by location', () => {
+    expect(fda.districtJoin).toBe('name');
+    expect(garages.districtJoin).toBe('point');
+    expect(LAYERS.find((l) => l.key === 'banks')!.districtJoin ?? 'id').toBe('id');
+  });
+
+  it('never asks a layer for a field it does not have', () => {
+    expect(popupSpec(fda).outFields).not.toContain('district_id');
+    expect(popupSpec(garages).outFields).not.toEqual(expect.arrayContaining(['district_id']));
+    expect(popupSpec(garages).outFields).not.toContain('district');
+    expect(popupSpec(garages).outFields).not.toContain('sector');
+  });
+
+  it('builds a filter each layer can run', () => {
+    const banks = LAYERS.find((l) => l.key === 'banks')!;
+    const ctx = { names, pointIds: new Map([['garages', new Map([['12', [3, 7]]])]]) };
+    expect(layerWhere(banks, '12', ctx)).toBe("district_id = '12'");
+    expect(layerWhere(fda, '12', ctx)).toBe("UPPER(district) = 'GASABO'");
+    expect(layerWhere(garages, '12', ctx)).toBe('objectid IN (3,7)');
+    expect(layerWhere(garages, '13', ctx)).toBe('1=0');
+    for (const l of [banks, fda, garages]) expect(layerWhere(l, null, ctx)).toBe('1=1');
+  });
+
+  it('refuses a district name that could break the SQL', () => {
+    expect(() => layerWhere(fda, '12', { names: new Map([['12', "Gas'abo"]]), pointIds: new Map() })).toThrow();
   });
 });
 
