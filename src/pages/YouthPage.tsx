@@ -96,7 +96,7 @@ export default function YouthPage() {
                 options={[{ value: 'total', label: 'Youth population' }, { value: 'youthPct', label: 'Youth share' }]} />
             </div>
             <div className="flex-1">
-              <YouthMap districts={districts} metric={metric} selected={selected} onSelect={select} mode={mode} />
+              <YouthMap districts={districts} metric={metric} selected={selected} province={province} onSelect={select} mode={mode} />
             </div>
           </div>
         </div>

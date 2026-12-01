@@ -17,7 +17,8 @@ import { SERVICES, layerUrl, type FoodBasket } from '../lib/api';
 import { classBreaks } from '../data/youth';
 import { compact } from '../lib/format';
 import { COLORS, SECTOR_COLORS, type Mode } from '../theme';
-import { RWANDA_EXTENT, themedBasemap } from './basemap';
+import { RWANDA_EXTENT, isDarkBasemap, loadBasemapChoice, makeBasemap } from './basemap';
+import { addMapControls } from './controls';
 
 export type EconomyView = 'points' | 'density';
 
@@ -84,6 +85,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
   const [failedLayers, setFailedLayers] = useState<string[]>([]);
+  const [basemapId, setBasemapId] = useState<string>(loadBasemapChoice);
 
   // View, district outlines and the GeoHub point layers: created once.
   useEffect(() => {
@@ -113,7 +115,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
       return layer;
     });
 
-    const map = new ArcGISMap({ basemap: themedBasemap(mode), layers: [districts, ...points] });
+    const map = new ArcGISMap({ basemap: makeBasemap(loadBasemapChoice()), layers: [districts, ...points] });
     const mv = new MapView({
       container: host.current,
       map,
@@ -124,6 +126,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
       popup: { dockEnabled: false, dockOptions: { buttonEnabled: false }, visibleElements: { collapseButton: false } },
     });
     viewRef.current = mv;
+    const stopControls = addMapControls(mv, setBasemapId);
 
     // A click on a point opens its popup; a click on empty district area selects the district.
     const click = mv.on('click', async (e) => {
@@ -139,6 +142,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
 
     return () => {
       live = false;
+      stopControls();
       click.remove();
       mv.destroy();
       viewRef.current = null;
@@ -186,11 +190,8 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
     }
   }, [selected, foodBasket, whereCtx]);
 
-  // Theme: basemap and symbol colours.
+  // Theme: symbol colours (the basemap is the user's own choice).
   useEffect(() => {
-    const mv = viewRef.current;
-    if (!mv?.map) return;
-    mv.map.basemap = themedBasemap(mode);
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
       if (!layer) continue;
@@ -208,7 +209,8 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
   useEffect(() => {
     const d = districtsRef.current;
     if (!d) return;
-    const outline = { color: mode === 'dark' ? [148, 163, 184, 0.55] : [100, 116, 139, 0.55], width: 0.8 };
+    // Light outlines over imagery and the dark canvas, slate over the light basemaps.
+    const outline = isDarkBasemap(basemapId) ? { color: [255, 255, 255, 0.75], width: 1 } : { color: [71, 85, 105, 0.6], width: 0.8 };
     if (view === 'points') {
       d.renderer = new SimpleRenderer({ symbol: new SimpleFillSymbol({ color: [0, 0, 0, 0], outline }) });
       return;
@@ -223,7 +225,7 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
         symbol: new SimpleFillSymbol({ color, outline: { color: mode === 'dark' ? [11, 17, 32, 0.9] : [255, 255, 255, 0.95], width: 0.8 } }),
       })),
     });
-  }, [view, mode, density]);
+  }, [view, mode, density, basemapId]);
 
   // Highlight and frame the selected district.
   useEffect(() => {

@@ -12,7 +12,8 @@ import { districtWhere } from '../config/sectors';
 import { classBreaks, type District } from '../data/youth';
 import { compact, fmt, pct } from '../lib/format';
 import { COLORS, type Mode } from '../theme';
-import { RWANDA_EXTENT, themedBasemap } from './basemap';
+import { RWANDA_EXTENT, loadBasemapChoice, makeBasemap } from './basemap';
+import { addMapControls } from './controls';
 
 export type YouthMetric = 'total' | 'youthPct';
 
@@ -20,8 +21,15 @@ interface Props {
   districts: District[];
   metric: YouthMetric;
   selected: string | null;
+  /** Province shown on the map, or 'all'. */
+  province: string;
   onSelect: (id: string | null) => void;
   mode: Mode;
+}
+
+/** SQL filter for one province (names come from GeoHub; quotes are escaped). */
+export function provinceWhere(province: string): string {
+  return province === 'all' ? '1=1' : `province = '${province.replace(/'/g, "''")}'`;
 }
 
 const FIELD: Record<YouthMetric, string> = { total: 'total_youth_number', youthPct: 'youth_percentage' };
@@ -46,7 +54,7 @@ function buildRenderer(values: number[], metric: YouthMetric, mode: Mode) {
   };
 }
 
-export default function YouthMap({ districts, metric, selected, onSelect, mode }: Props) {
+export default function YouthMap({ districts, metric, selected, province, onSelect, mode }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<MapView | null>(null);
   const layerRef = useRef<FeatureLayer | null>(null);
@@ -70,8 +78,11 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
       outFields: ['district_id', 'district', 'total_youth_number', 'youth_percentage'],
       popupEnabled: false,
       title: 'Youth population by district',
+      // Lets the satellite imagery show through the district colours.
+      opacity: 0.82,
+      definitionExpression: provinceWhere(province),
     });
-    const map = new ArcGISMap({ basemap: themedBasemap(mode), layers: [layer] });
+    const map = new ArcGISMap({ basemap: makeBasemap(loadBasemapChoice()), layers: [layer] });
     const view = new MapView({
       container: host.current,
       map,
@@ -83,6 +94,7 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
     });
     viewRef.current = view;
     layerRef.current = layer;
+    const stopControls = addMapControls(view);
     // A view torn down by unmount (or React StrictMode's dev double mount) rejects its loads; that is not a failure.
     let live = true;
     view.whenLayerView(layer).then((lv) => live && (lvRef.current = lv as FeatureLayerView)).catch(() => live && setFailed(true));
@@ -106,6 +118,7 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
 
     return () => {
       live = false;
+      stopControls();
       move.remove();
       leave.remove();
       click.remove();
@@ -121,10 +134,10 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
     if (layerRef.current) layerRef.current.renderer = renderer;
   }, [renderer]);
 
+  // The province filter applies to the map as well as the charts.
   useEffect(() => {
-    const map = viewRef.current?.map;
-    if (map) map.basemap = themedBasemap(mode);
-  }, [mode]);
+    if (layerRef.current) layerRef.current.definitionExpression = provinceWhere(province);
+  }, [province]);
 
   // Highlight and zoom to the selection; zoom back out when it is cleared.
   useEffect(() => {
@@ -136,7 +149,14 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
     (async () => {
       await view.when();
       if (!selected) {
-        view.goTo(new Extent(RWANDA_EXTENT), { duration: 600 }).catch(() => undefined);
+        if (province === 'all') {
+          view.goTo(new Extent(RWANDA_EXTENT), { duration: 600 }).catch(() => undefined);
+          return;
+        }
+        const q = layer.createQuery();
+        q.where = provinceWhere(province);
+        const res = await layer.queryExtent(q).catch(() => null);
+        if (res?.extent && !cancelled) view.goTo(res.extent.expand(1.1), { duration: 600 }).catch(() => undefined);
         return;
       }
       const q = layer.createQuery();
@@ -153,7 +173,7 @@ export default function YouthMap({ districts, metric, selected, onSelect, mode }
       cancelled = true;
       handle?.remove();
     };
-  }, [selected]);
+  }, [selected, province]);
 
   const hovered = hover ? byId.get(hover.id) : undefined;
   const fmtEdge = (v: number) => (metric === 'total' ? compact(v) : `${v.toFixed(1)}%`);
