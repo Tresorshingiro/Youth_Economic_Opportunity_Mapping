@@ -32,21 +32,21 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="relative grid min-h-full place-items-center overflow-hidden bg-surface px-4 py-12">
+    <div className="relative grid min-h-full place-items-center overflow-hidden bg-surface px-4 py-10 sm:py-12">
       {/* Soft cobalt glow behind the card */}
       <div aria-hidden className="pointer-events-none absolute -top-40 left-1/2 h-[520px] w-[820px] -translate-x-1/2 rounded-full bg-accent opacity-[0.07] blur-3xl" />
       <ThemeToggle className="absolute right-4 top-4 grid h-9 w-9 place-items-center rounded-lg border border-line bg-card text-ink2 hover:text-ink" />
 
       <main className="relative w-full max-w-[400px]">
-        <div className="mb-8 flex flex-col items-center text-center">
-          <img src={coat} alt="Coat of arms of the Republic of Rwanda" className="h-20 w-20 object-contain" />
+        <div className="mb-6 flex flex-col sm:mb-8 items-center text-center">
+          <img src={coat} alt="Coat of arms of the Republic of Rwanda" className="h-16 w-16 object-contain sm:h-20 sm:w-20" />
           <p className="mt-4 text-[13px] font-semibold uppercase tracking-[0.14em] text-muted">Ministry of Youth and Arts</p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">Youth Economic Opportunity Mapping</h1>
+          <h1 className="mt-1 text-xl font-semibold sm:text-2xl tracking-tight text-ink">Youth Economic Opportunity Mapping</h1>
         </div>
 
-        <form onSubmit={onSubmit} className="rounded-2xl border border-line bg-card p-7 shadow-card" noValidate>
-          <h2 className="text-base font-semibold text-ink">Sign in with GeoHub</h2>
-          <p className="mt-1 text-sm text-muted">Use your GeoHub (gh.space.gov.rw) account.</p>
+        <form onSubmit={onSubmit} className="rounded-2xl border border-line bg-card p-5 shadow-card sm:p-7" noValidate>
+          <h2 className="text-base font-semibold text-ink">Sign in</h2>
+          <p className="mt-1 text-sm text-muted">Use your portal account.</p>
 
           {expired && !error && (
             <p className="mt-4 rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent-strong">Your session expired. Please sign in again.</p>
@@ -59,11 +59,11 @@ export default function LoginPage() {
 
           <label htmlFor="username" className="mt-5 block text-sm font-medium text-ink2">Username</label>
           <input id="username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required
-            className="mt-1.5 block w-full rounded-lg border border-line bg-card px-3 py-2.5 text-sm text-ink outline-none transition focus:border-accent focus:ring-4 focus:ring-accent/15" />
+            className="mt-1.5 block w-full rounded-lg border border-line bg-card px-3 py-2.5 text-base text-ink outline-none sm:text-sm transition focus:border-accent focus:ring-4 focus:ring-accent/15" />
 
           <label htmlFor="password" className="mt-4 block text-sm font-medium text-ink2">Password</label>
           <input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required
-            className="mt-1.5 block w-full rounded-lg border border-line bg-card px-3 py-2.5 text-sm text-ink outline-none transition focus:border-accent focus:ring-4 focus:ring-accent/15" />
+            className="mt-1.5 block w-full rounded-lg border border-line bg-card px-3 py-2.5 text-base text-ink outline-none sm:text-sm transition focus:border-accent focus:ring-4 focus:ring-accent/15" />
 
           <button type="submit" disabled={busy || !username || !password}
             className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-50">
@@ -73,7 +73,7 @@ export default function LoginPage() {
 
           <p className="mt-5 flex items-start gap-2 text-xs leading-relaxed text-muted">
             <Lock size={13} className="mt-0.5 shrink-0" aria-hidden />
-            Your password goes only to GeoHub. This app keeps the resulting session on its server and never stores your password.
+            Your password goes only to the portal. This app keeps the resulting session on its server and never stores your password.
           </p>
         </form>
       </main>

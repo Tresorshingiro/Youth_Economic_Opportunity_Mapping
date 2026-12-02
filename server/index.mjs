@@ -74,7 +74,7 @@ if (isMain) {
   const PORT = Number(process.env.PORT || 4180);
   const handler = createHandler({
     distDir: join(root, 'dist'),
-    access: createAccessMiddleware({ dataDir: join(root, 'server', 'data') }),
+    access: createAccessMiddleware(),
   });
   http.createServer(handler).listen(PORT, () => console.log(`Youth Economic Opportunity Mapping on http://localhost:${PORT}`));
 }

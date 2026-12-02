@@ -21,30 +21,45 @@ const STATS: LayerStats[] = [
   stats('fda', [], 'failed'),
 ];
 
-const ALL_BUT_BEVERAGE = new Set<SectorId>(['trade', 'industry', 'finance', 'agriculture', 'tourism', 'transport', 'partners']);
+const ALL_CATEGORIES = new Set<SectorId>(['trade', 'industry', 'mining', 'finance', 'agriculture', 'tourism', 'transport', 'health', 'partners']);
+
+/** Without the Bralirwa layer, which the page hides by default. */
+const BASE = STATS.filter((s) => s.key !== 'bralirwa');
 
 describe('aggregate', () => {
-  it('excludes beverage retail from the total when its chip is off', () => {
-    expect(aggregate(STATS, ALL_BUT_BEVERAGE, null, DISTRICTS).total).toBe(35);
+  it('excludes Bralirwa selling points from the total while that layer is hidden', () => {
+    expect(aggregate(STATS, ALL_CATEGORIES, null, DISTRICTS, new Set(['bralirwa'])).total).toBe(35);
   });
 
-  it('includes beverage retail when its chip is on', () => {
-    const on = new Set<SectorId>([...ALL_BUT_BEVERAGE, 'beverage']);
-    expect(aggregate(STATS, on, null, DISTRICTS).total).toBe(3535);
+  it('counts Bralirwa selling points under Industry when shown', () => {
+    const a = aggregate(STATS, ALL_CATEGORIES, null, DISTRICTS);
+    expect(a.total).toBe(3535);
+    expect(a.bySector.find((s) => s.id === 'industry')?.count).toBe(3500);
   });
 
   it('lists failed layers and keeps going', () => {
-    const a = aggregate(STATS, ALL_BUT_BEVERAGE, null, DISTRICTS);
+    const a = aggregate(BASE, ALL_CATEGORIES, null, DISTRICTS);
     expect(a.failed).toEqual(['fda']);
     expect(a.byLayer.find((l) => l.key === 'fda')).toBeUndefined();
   });
 
   it('counts only the selected district', () => {
-    expect(aggregate(STATS, ALL_BUT_BEVERAGE, '12', DISTRICTS).total).toBe(25);
+    expect(aggregate(BASE, ALL_CATEGORIES, '12', DISTRICTS).total).toBe(25);
+  });
+
+  it('sums the districts of a province', () => {
+    expect(aggregate(BASE, ALL_CATEGORIES, { districtIds: ['11', '12'] }, DISTRICTS).total).toBe(35);
+  });
+
+  it('uses per-area counts below district level', () => {
+    const scope = { districtIds: ['12'], counts: new Map([['banks', 3], ['hotels', 1]]) };
+    const a = aggregate(BASE, ALL_CATEGORIES, scope, DISTRICTS);
+    expect(a.total).toBe(4);
+    expect(a.coverage.find((c) => c.key === 'hotels')!.hasDataInSelected).toBe(true);
   });
 
   it('flags a layer with no records in the selected district', () => {
-    const cov = aggregate(STATS, ALL_BUT_BEVERAGE, '37', DISTRICTS).coverage;
+    const cov = aggregate(BASE, ALL_CATEGORIES, '37', DISTRICTS).coverage;
     const banks = cov.find((c) => c.key === 'banks')!;
     expect(banks.hasDataInSelected).toBe(false);
     expect(banks.districtsWithData).toBe(2);
@@ -52,28 +67,30 @@ describe('aggregate', () => {
   });
 
   it('leaves hasDataInSelected null when no district is selected', () => {
-    expect(aggregate(STATS, ALL_BUT_BEVERAGE, null, DISTRICTS).coverage[0].hasDataInSelected).toBeNull();
+    expect(aggregate(BASE, ALL_CATEGORIES, null, DISTRICTS).coverage[0].hasDataInSelected).toBeNull();
   });
 
-  it('ranks top districts by total, largest first, split by sector', () => {
-    const top = aggregate(STATS, ALL_BUT_BEVERAGE, null, DISTRICTS).topDistricts;
+  it('ranks districts by total, largest first, split by sector', () => {
+    const top = aggregate(BASE, ALL_CATEGORIES, null, DISTRICTS).byDistrict.filter((d) => d.total > 0);
     expect(top.map((d) => d.name)).toEqual(['Gasabo', 'Nyarugenge']);
     expect(top[0].bySector.finance).toBe(20);
     expect(top[0].bySector.tourism).toBe(5);
   });
 
-  it('limits top districts to 10', () => {
+  it('lists every district, including those with nothing mapped', () => {
     const many = Array.from({ length: 14 }, (_, i) => district(String(10 + i), `D${i}`));
     const s = [stats('banks', many.map((d, i) => [d.id, i + 1] as [string, number]))];
-    expect(aggregate(s, ALL_BUT_BEVERAGE, null, many).topDistricts).toHaveLength(10);
+    const all = aggregate(s, ALL_CATEGORIES, null, many).byDistrict;
+    expect(all).toHaveLength(14);
+    expect(all.map((d) => d.total)).toEqual([...all.map((d) => d.total)].sort((a, b) => b - a));
   });
 
   it('skips individually hidden layers', () => {
-    expect(aggregate(STATS, ALL_BUT_BEVERAGE, null, DISTRICTS, new Set(['hotels'])).total).toBe(30);
+    expect(aggregate(BASE, ALL_CATEGORIES, null, DISTRICTS, new Set(['hotels'])).total).toBe(30);
   });
 
   it('reports sector totals, largest first', () => {
-    const by = aggregate(STATS, ALL_BUT_BEVERAGE, null, DISTRICTS).bySector;
+    const by = aggregate(BASE, ALL_CATEGORIES, null, DISTRICTS).bySector;
     expect(by[0]).toEqual({ id: 'finance', count: 30 });
   });
 });

@@ -41,20 +41,21 @@ export default function TopBar() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-card/90 backdrop-blur supports-[backdrop-filter]:bg-card/80">
-      <div className="mx-auto flex h-16 max-w-[1600px] items-center gap-4 px-4 lg:px-6">
-        <div className="flex min-w-0 items-center gap-3">
-          <img src={coat} alt="" className="h-9 w-9 shrink-0 object-contain" />
+      {/* Phones: title, theme and account on one row, the page tabs full width below. From md up: one row. */}
+      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:px-4 md:h-16 md:flex-nowrap md:gap-4 md:py-0 lg:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 md:flex-none">
+          <img src={coat} alt="" className="h-8 w-8 shrink-0 object-contain sm:h-9 sm:w-9" />
           <div className="min-w-0 leading-tight">
-            <p className="truncate text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">Ministry of Youth and Arts</p>
-            <p className="truncate text-[15px] font-semibold tracking-tight text-ink">Youth Economic Opportunity Mapping</p>
+            <p className="truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-muted sm:text-[11px]">Ministry of Youth and Arts</p>
+            <p className="truncate text-[13.5px] font-semibold tracking-tight text-ink sm:text-[15px]">Youth Economic Opportunity Mapping</p>
           </div>
         </div>
 
-        <nav aria-label="Pages" className="ml-auto flex items-center gap-1 rounded-full border border-line bg-surface p-1">
+        <nav aria-label="Pages" className="order-last flex w-full items-center gap-1 rounded-full border border-line bg-surface p-1 md:order-none md:ml-auto md:w-auto">
           {TABS.map((t) => (
             <NavLink key={t.to} to={`${t.to}${carry}`}
               className={({ isActive }) =>
-                `whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium transition sm:px-4 ${
+                `flex-1 whitespace-nowrap rounded-full px-3 py-1.5 text-center text-sm font-medium transition md:flex-none md:px-4 ${
                   isActive ? 'bg-accent text-on-accent shadow-sm' : 'text-ink2 hover:bg-card hover:text-ink'
                 }`
               }>
@@ -74,7 +75,7 @@ export default function TopBar() {
               <ChevronDown size={14} aria-hidden />
             </button>
             {open && (
-              <div role="menu" className="absolute right-0 mt-2 w-52 overflow-hidden rounded-xl border border-line bg-card py-1 shadow-card">
+              <div role="menu" className="absolute right-0 z-40 mt-2 w-52 overflow-hidden rounded-xl border border-line bg-card py-1 shadow-card">
                 <p className="truncate px-3 py-2 text-xs text-muted">Signed in as {user?.username}</p>
                 <button role="menuitem" type="button" onClick={() => void logout()}
                   className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-ink2 hover:bg-surface hover:text-ink">

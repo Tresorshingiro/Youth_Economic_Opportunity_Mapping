@@ -30,7 +30,7 @@ export function parseDistricts(rows: Record<string, unknown>[]): District[] {
   return rows.map((r) => ({
     id: String(r.district_id ?? ''),
     name: String(r.district ?? ''),
-    // GeoHub spells one province "Estern Province".
+    // The source data spells one province "Estern Province".
     province: String(r.province ?? '').replace(/^Estern\b/, 'Eastern'),
     total: n(r.total_youth_number),
     age: { a16_20: n(r.f16_20_pop), a21_25: n(r.f21_25_pop), a26_30: n(r.f26_30_pop) },
@@ -104,6 +104,57 @@ export function classBreaks(values: number[], k = 5): number[] {
     const hi = Math.ceil(pos);
     return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
   });
+}
+
+export type AgeFilter = 'all' | 0 | 1 | 2; // index into AGE_GROUPS
+export type SexFilter = 'all' | 'female' | 'male';
+
+/** Youth in a district for one age group and/or sex (all ages and both sexes by default). */
+export function groupCount(d: District, age: AgeFilter = 'all', sex: SexFilter = 'all'): number {
+  if (age === 'all') return sex === 'all' ? d.total : d[sex];
+  if (sex === 'all') return d.sexByAge.male[age] + d.sexByAge.female[age];
+  return d.sexByAge[sex][age];
+}
+
+/** "Young women 21–25", "Youth (16–30)", … for titles and the hover card. */
+export function groupLabel(age: AgeFilter, sex: SexFilter): string {
+  const who = sex === 'female' ? 'Young women' : sex === 'male' ? 'Young men' : 'Youth';
+  return `${who} (${age === 'all' ? '16–30' : AGE_GROUPS[age]})`;
+}
+
+/** 1, 2, 2.5 and 5 times a power of ten: steps that make readable class edges. */
+function niceSteps(rough: number): number[] {
+  const p = 10 ** Math.floor(Math.log10(rough));
+  return [1, 2, 2.5, 5, 10, 20].map((m) => m * p);
+}
+
+/**
+ * Equal-interval classes: every colour covers the same range of values, on rounded edges
+ * (e.g. 0 · 20k · 40k · 60k), at most `k` classes. Returns the edges, lowest first.
+ */
+export function equalIntervals(values: number[], k = 5): number[] {
+  const finite = values.filter((v) => Number.isFinite(v));
+  if (!finite.length) return [0, 1];
+  const min = Math.min(...finite);
+  const max = Math.max(...finite);
+  if (max === min) return [min, max + 1];
+  for (const step of niceSteps((max - min) / k)) {
+    const lo = Math.floor(min / step) * step;
+    const n = Math.max(1, Math.ceil((max - lo) / step));
+    if (n <= k) {
+      // Rounded to the step's precision, so 0.1 + 0.2 does not show as 0.30000000000000004.
+      const digits = Math.max(0, -Math.floor(Math.log10(step)) + 1);
+      return Array.from({ length: n + 1 }, (_, i) => Number((lo + i * step).toFixed(digits)));
+    }
+  }
+  return [min, max];
+}
+
+/** `n` colours spread over a ramp from light to dark (all of it when n equals its length). */
+export function spreadRamp<T>(ramp: readonly T[], n: number): T[] {
+  if (n >= ramp.length) return [...ramp];
+  if (n <= 1) return [ramp[ramp.length - 1]];
+  return Array.from({ length: n }, (_, i) => ramp[Math.round((i * (ramp.length - 1)) / (n - 1))]);
 }
 
 /** Class index 0..breaks.length for a value. */

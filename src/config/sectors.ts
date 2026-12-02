@@ -1,5 +1,8 @@
+import { LEVELS, isAreaCode, type Area, type AreaLevel } from '../data/area';
+
 /**
- * Economic sectors and the GeoHub layers that feed them.
+ * Opportunity categories (called "sectors" in the code: SECTORS, SectorId) and the feature layers that feed them.
+ * In the interface they are "categories", so they are not confused with Rwanda's administrative sectors.
  *
  * A new published layer is one entry in LAYERS. Popups show only the fields in
  * `popupFields`: never add contact or owner fields here (sectors.test.ts guards it).
@@ -7,12 +10,14 @@
 
 export type SectorId =
   | 'trade'
-  | 'beverage'
   | 'industry'
+  | 'mining'
   | 'finance'
   | 'agriculture'
   | 'tourism'
   | 'transport'
+  | 'health'
+  | 'education'
   | 'partners';
 
 export interface PopupField {
@@ -24,35 +29,46 @@ export interface LayerDef {
   key: string;
   sector: SectorId;
   title: string;
-  source: { kind: 'service'; id: number } | { kind: 'foodBasket' };
+  /**
+   * A layer of a feature service (`service` defaults to Youth_Opportunities), or the food basket sites,
+   * which the page turns into points from the FoodBasketSitesJoined service.
+   */
+  source: { kind: 'service'; id: number; service?: string } | { kind: 'foodBasket' };
   nameField: string | null;
   popupFields: PopupField[];
+  /** Records left out everywhere (counts, map, charts), e.g. closed mines. Plain SQL over the layer's own fields. */
+  baseWhere?: string;
+  /** For layers joined by name: the deepest admin level they name (default district). Deeper areas filter by location. */
+  nameDepth?: AreaLevel;
   /**
    * How a record is tied to a district: 'id' (district_id field, the default), 'name' (only a
    * district name field), or 'point' (no admin fields at all: placed by its coordinates).
    */
   districtJoin?: 'id' | 'name' | 'point';
+  /** Starts switched off inside its category (one click shows it). */
+  defaultHidden?: boolean;
 }
 
 export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
   { id: 'trade', label: 'Trade & Commerce', defaultOn: true },
   { id: 'industry', label: 'Industry & Manufacturing', defaultOn: true },
+  { id: 'mining', label: 'Mining', defaultOn: true },
   { id: 'agriculture', label: 'Agriculture', defaultOn: true },
   { id: 'finance', label: 'Financial Services', defaultOn: true },
   { id: 'tourism', label: 'Tourism & Hospitality', defaultOn: true },
+  { id: 'health', label: 'Health', defaultOn: true },
+  { id: 'education', label: 'Skills & Education', defaultOn: true },
   { id: 'transport', label: 'Transport & Services', defaultOn: true },
   { id: 'partners', label: 'Development partners', defaultOn: true },
-  { id: 'beverage', label: 'Beverage retail', defaultOn: false },
 ];
 
 /** Sectors in the Mini Youth Request sheet with no published layer yet. */
 export const PENDING_SECTORS = [
   'Agriculture: cooperatives, wetlands, flagship projects, YAF',
-  'Mining & SEZ',
+  'Special economic zones (SEZ)',
   'SACCOs & MFIs',
-  'Skills & Education',
+  'Skills & Education: other secondary schools, VTCs',
   'ICT & digital',
-  'Health',
   'Infrastructure projects',
   'Green economy',
   'Creative economy',
@@ -60,13 +76,33 @@ export const PENDING_SECTORS = [
   'Construction',
 ];
 
-// Admin "sector" is Rwanda's Umurenge, labelled so it is not confused with economic sectors.
+// "Sector" here is Rwanda's administrative sector (Umurenge); opportunity groupings are called categories.
 const WHERE: PopupField[] = [
   { field: 'district', label: 'District' },
-  { field: 'sector', label: 'Admin sector' },
+  { field: 'sector', label: 'Sector' },
 ];
 
-const svc = (id: number) => ({ kind: 'service' as const, id });
+const svc = (id: number, service?: string) => ({ kind: 'service' as const, id, ...(service ? { service } : {}) });
+
+/** Feature services besides Youth_Opportunities, below the app's proxy (each is on its allowlist). */
+const HOSTED = '/api/portal/srv/rest/services/Hosted';
+export const EXTRA_SERVICES = {
+  mining: `${HOSTED}/RW_Mining_Register_Admin/FeatureServer`,
+  healthCentres: `${HOSTED}/HealthCenters/FeatureServer`,
+  healthPosts: `${HOSTED}/HealthPosts/FeatureServer`,
+  foodBasket: `${HOSTED}/FoodBasketSitesJoined/FeatureServer`,
+  /** Village outlines with their names and codes: the source of every area below district level. */
+  boundaries: `${HOSTED}/Rwanda_Village_to_Province_Administrative_Boundaries/FeatureServer`,
+  /** TVET schools (layer 2, filtered) and universities (layer 4); published outside Hosted/. */
+  education: '/api/portal/srv/rest/services/Education_Facilities/FeatureServer',
+} as const;
+const OPPORTUNITIES = `${HOSTED}/Youth_Opportunities/FeatureServer`;
+
+/** Proxy path of a service layer. */
+export function layerPath(def: LayerDef): string {
+  if (def.source.kind !== 'service') throw new Error(`${def.key} is not a service layer`);
+  return `${def.source.service ?? OPPORTUNITIES}/${def.source.id}`;
+}
 
 export const LAYERS: LayerDef[] = [
   // Trade & Commerce
@@ -76,17 +112,26 @@ export const LAYERS: LayerDef[] = [
     popupFields: [...WHERE, { field: 'public_private', label: 'Ownership' }] },
   { key: 'petrol-stations', sector: 'trade', title: 'Petrol stations', source: svc(12), nameField: 'name', popupFields: WHERE },
 
-  // Beverage retail (own chip, off by default: 6,501 points would swamp Trade)
-  { key: 'bralirwa', sector: 'beverage', title: 'Bralirwa selling points', source: svc(2), nameField: null,
+  // Industry & Manufacturing. Bralirwa selling points start hidden: 6,501 points would swamp the rest.
+  { key: 'bralirwa', sector: 'industry', title: 'Bralirwa selling points', source: svc(2), nameField: null, defaultHidden: true,
     popupFields: [...WHERE, { field: 'territory', label: 'Territory' }] },
-
-  // Industry
-  { key: 'fda-industries', sector: 'industry', title: 'Food & beverage industries (FDA)', source: svc(4), nameField: 'company_name', districtJoin: 'name',
+  { key: 'fda-industries', sector: 'industry', title: 'Food & beverage industries (FDA)', source: svc(4), nameField: 'company_name', districtJoin: 'name', nameDepth: 'village',
     popupFields: [
       { field: 'category', label: 'Category' },
       { field: 'productname', label: 'Product' },
       { field: 'employee', label: 'Employees' },
       { field: 'start_year', label: 'Started' },
+      ...WHERE,
+    ] },
+  // Mining: registered mine sites (Rwanda Mining Board register). Known illegal, closed and abandoned sites are left out:
+  // they are not opportunities. The company field is left out too (it can be a person's name).
+  { key: 'mining-sites', sector: 'mining', title: 'Mining sites (RMB register)', source: svc(1, EXTRA_SERVICES.mining), nameField: 'name',
+    districtJoin: 'name', nameDepth: 'sector',
+    baseWhere: "kind = 'RMB mine site' AND (status IS NULL OR status NOT IN ('Closed', 'Abandoned'))",
+    popupFields: [
+      { field: 'commodity', label: 'Mineral' },
+      { field: 'mine_type', label: 'Working' },
+      { field: 'status', label: 'Status' },
       ...WHERE,
     ] },
 
@@ -97,16 +142,34 @@ export const LAYERS: LayerDef[] = [
   { key: 'food-basket', sector: 'agriculture', title: 'Food basket sites', source: { kind: 'foodBasket' }, nameField: 'site_name',
     popupFields: [
       { field: 'survey_status', label: 'Survey' },
-      { field: 'sector', label: 'Admin sector' },
+      { field: 'managed_by', label: 'Managed by' },
+      { field: 'sector', label: 'Sector' },
       { field: 'cell', label: 'Cell' },
       { field: 'area_ha', label: 'Area (ha)' },
       { field: 'seasons', label: 'Seasons' },
       { field: 'crops_a', label: 'Season A crops' },
       { field: 'crops_b', label: 'Season B crops' },
       { field: 'crops_c', label: 'Season C crops' },
-      { field: 'irrigation', label: 'Irrigation' },
-      { field: 'terraces', label: 'Terraces' },
     ] },
+
+  // Health
+  { key: 'health-centres', sector: 'health', title: 'Health centres', source: svc(1, EXTRA_SERVICES.healthCentres), nameField: 'facility_name',
+    popupFields: [{ field: 'type', label: 'Type' }, ...WHERE] },
+  { key: 'health-posts', sector: 'health', title: 'Health posts', source: svc(1, EXTRA_SERVICES.healthPosts), nameField: 'facility_name',
+    popupFields: [{ field: 'type', label: 'Type' }, ...WHERE] },
+
+  // Skills & Education (Education_Facilities). Layer 2 holds every secondary school: TVET schools only.
+  // Its code fields come from a faulty spatial join (Kanyinya coded 1101), so it is filtered by names.
+  { key: 'tvet-schools', sector: 'education', title: 'TVET schools', source: svc(2, EXTRA_SERVICES.education), nameField: 'school_name',
+    districtJoin: 'name', nameDepth: 'village', baseWhere: "school_category = 'TVET'",
+    popupFields: [
+      { field: 'school_status', label: 'Status' },
+      { field: 'tvet_students_total', label: 'TVET students' },
+      ...WHERE,
+    ] },
+  // Universities: no admin fields, placed by location.
+  { key: 'universities', sector: 'education', title: 'Universities & higher education', source: svc(4, EXTRA_SERVICES.education), nameField: 'descriptio',
+    districtJoin: 'point', popupFields: [{ field: 'category', label: 'Type' }] },
 
   // Tourism & Hospitality
   { key: 'hotels', sector: 'tourism', title: 'Hotels', source: svc(7), nameField: 'name', popupFields: WHERE },
@@ -132,7 +195,7 @@ export const LAYERS: LayerDef[] = [
 export const sectorLabel = (id: SectorId) => SECTORS.find((s) => s.id === id)?.label ?? id;
 
 /**
- * Fields whose raw values are inconsistent in GeoHub (`nO`, `?`, blanks) and are
+ * Fields whose raw values are inconsistent in the source data (`nO`, `?`, blanks) and are
  * shown through a normalising Arcade expression instead (spec §12).
  */
 const NORMALISED_YES_NO: Record<string, string[]> = { 'trade-centres': ['covered', 'paved'] };
@@ -175,20 +238,58 @@ export interface WhereContext {
   names: Map<string, string>;
   /** Layer key -> district id -> object ids, for layers placed by location. */
   pointIds: Map<string, Map<string, number[]>>;
+  /** Layer key -> object ids inside the picked area, for layers that can only be filtered by location there. */
+  spatialIds?: Map<string, number[]>;
 }
 
-/** SQL filter for one district that this particular layer can run. */
-export function layerWhere(def: LayerDef, id: string | null, ctx: WhereContext): string {
-  if (id === null) return '1=1';
+/** Field that holds each level's code, for layers with admin codes. */
+const CODE_FIELD: Record<Exclude<AreaLevel, 'province'>, string> = {
+  district: 'district_id', sector: 'sector_id', cell: 'cell_id', village: 'village_id',
+};
+
+/** Whether this layer can only be filtered to the area by location (it has no codes or names that deep). */
+export function needsSpatial(def: LayerDef, level: AreaLevel): boolean {
+  const depth = LEVELS.indexOf(level);
   const join = def.districtJoin ?? 'id';
-  if (join === 'id') return districtWhere(id);
-  if (!/^\d{2}$/.test(id)) throw new Error(`Invalid district id: ${id}`);
-  if (join === 'name') {
-    const name = ctx.names.get(id);
-    if (!name) return '1=0';
-    if (!/^[A-Za-z -]+$/.test(name)) throw new Error(`Unexpected district name: ${name}`);
-    return `UPPER(district) = '${name.toUpperCase()}'`;
+  if (def.source.kind !== 'service' || join === 'id') return false;
+  if (join === 'point') return depth > LEVELS.indexOf('district');
+  return depth > LEVELS.indexOf(def.nameDepth ?? 'district');
+}
+
+/** A name as an SQL string literal; null when it holds characters no place name has. */
+function sqlName(name: string | undefined): string | null {
+  if (!name || !/^[\p{L}\d .,'()/-]+$/u.test(name)) return null;
+  return `'${name.toUpperCase().replace(/'/g, "''")}'`;
+}
+
+const idList = (ids: number[]) => (ids.length ? `objectid IN (${ids.map((n) => Math.trunc(Number(n))).join(',')})` : '1=0');
+
+/** SQL filter for one area (or all of Rwanda) that this particular layer can run. */
+export function layerWhere(def: LayerDef, area: Area | null, ctx: WhereContext): string {
+  const part = areaPart(def, area, ctx);
+  if (!def.baseWhere) return part;
+  return part === '1=1' ? def.baseWhere : `(${def.baseWhere}) AND (${part})`;
+}
+
+function areaPart(def: LayerDef, area: Area | null, ctx: WhereContext): string {
+  if (area === null) return '1=1';
+  if (!isAreaCode(area.code)) throw new Error(`Invalid area code: ${area.code}`);
+  const { code, level } = area;
+  if (needsSpatial(def, level)) return idList(ctx.spatialIds?.get(def.key) ?? []);
+  const join = def.districtJoin ?? 'id';
+  if (join === 'id') return level === 'province' ? `district_id LIKE '${code}%'` : `${CODE_FIELD[level]} = '${code}'`;
+  if (join === 'point') return idList(area.districtIds.flatMap((d) => ctx.pointIds.get(def.key)?.get(d) ?? []));
+  // By name: the district, then each level below it that the layer names (names repeat across districts).
+  if (level === 'province') {
+    const names = area.districtIds.map((d) => sqlName(ctx.names.get(d))).filter((n): n is string => !!n);
+    return names.length ? `UPPER(district) IN (${names.join(',')})` : '1=0';
   }
-  const ids = ctx.pointIds.get(def.key)?.get(id) ?? [];
-  return ids.length ? `objectid IN (${ids.map((n) => Math.trunc(Number(n))).join(',')})` : '1=0';
+  const clauses: string[] = [];
+  for (const l of ['district', 'sector', 'cell', 'village'] as const) {
+    if (LEVELS.indexOf(l) > LEVELS.indexOf(level)) break;
+    const name = sqlName(l === 'district' ? ctx.names.get(code.slice(0, 2)) ?? area.names.district : area.names[l]);
+    if (!name) return '1=0';
+    clauses.push(`UPPER(${l}) = ${name}`);
+  }
+  return clauses.join(' AND ');
 }

@@ -54,8 +54,8 @@ export function layerOption(byLayer: EconomySummary['byLayer'], mode: Mode): ECh
   );
 }
 
-/** Ten districts with the most mapped opportunities, stacked by sector. */
-export function topDistrictsOption(top: EconomySummary['topDistricts'], active: SectorId[], selected: string | null, mode: Mode): EChartsCoreOption {
+/** Every district by mapped opportunities, most first, stacked by category. */
+export function districtRankingOption(top: EconomySummary['byDistrict'], active: SectorId[], selected: string | null, mode: Mode): EChartsCoreOption {
   const t = chartTheme(mode);
   return {
     animationDuration: 300,

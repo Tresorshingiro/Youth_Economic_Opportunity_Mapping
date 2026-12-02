@@ -1,7 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { assertSessionSecret, createAccessMiddleware } from './access.mjs';
 
 /** Minimal stand-ins for node's IncomingMessage / ServerResponse. */
@@ -70,7 +67,7 @@ describe('login', () => {
     const mw = createAccessMiddleware(portalStub());
     const { res, json } = await call(mw, fakeReq({ method: 'POST', url: '/api/auth/login', body: { username: 'jdoe' } }));
     expect(res.statusCode).toBe(400);
-    expect(json().error).toBe('Enter your GeoHub username and password.');
+    expect(json().error).toBe('Enter your username and password.');
   });
 
   it('sets an HttpOnly yeom_session cookie and never returns the token', async () => {
@@ -234,7 +231,7 @@ describe('read-only proxy (review #4, #5)', () => {
     expect(res.headers.location).toBeUndefined();
   });
 
-  it('answers 504 when GeoHub times out', async () => {
+  it('answers 504 when the data server times out', async () => {
     const fetchImpl = vi.fn(async (url) => {
       const u = new URL(String(url));
       if (u.pathname.endsWith('/generateToken')) return jsonResponse({ token: 'SECRET-TOKEN-123', expires: Date.now() + 3600_000 });
@@ -276,23 +273,37 @@ describe('robustness (review #12)', () => {
   });
 });
 
-describe('food basket data', () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'yeom-'));
-  writeFileSync(join(dataDir, 'food-basket.geojson'), '{"type":"FeatureCollection","features":[]}');
+describe('food basket, health and mining services', () => {
+  const HOSTED = '/api/portal/srv/rest/services/Hosted';
 
-  it('returns 401 without a session', async () => {
-    const mw = createAccessMiddleware({ ...portalStub(), dataDir });
-    const { res } = await call(mw, fakeReq({ url: '/api/data/food-basket' }));
-    expect(res.statusCode).toBe(401);
+  it('forwards queries to the food basket, health, mining and village boundary layers', async () => {
+    const mw = createAccessMiddleware(portalStub());
+    const cookie = await signIn(mw);
+    for (const path of ['FoodBasketSitesJoined/FeatureServer/0', 'HealthPosts/FeatureServer/1', 'HealthCenters/FeatureServer/1', 'RW_Mining_Register_Admin/FeatureServer/1', 'Rwanda_Village_to_Province_Administrative_Boundaries/FeatureServer/53', 'District_Labour_Force_Indicators_2025/FeatureServer/2']) {
+      const { res } = await call(mw, fakeReq({ url: `${HOSTED}/${path}/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(res.statusCode, path).toBe(200);
+    }
   });
 
-  it('serves the snapshot as geo+json to a signed-in session', async () => {
-    const mw = createAccessMiddleware({ ...portalStub(), dataDir });
+  it('forwards queries to Education_Facilities (outside Hosted/) but no other non-hosted service', async () => {
+    const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
-    const { res } = await call(mw, fakeReq({ url: '/api/data/food-basket', headers: { cookie } }));
-    expect(res.statusCode).toBe(200);
-    expect(res.headers['content-type']).toBe('application/geo+json');
-    expect(JSON.parse(res.body).type).toBe('FeatureCollection');
+    for (const id of [2, 4]) {
+      const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Education_Facilities/FeatureServer/${id}/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(res.statusCode, String(id)).toBe(200);
+    }
+    const other = await call(mw, fakeReq({ url: '/api/portal/srv/rest/services/Other/FeatureServer/0/query?f=json', headers: { cookie } }));
+    expect(other.res.statusCode).toBe(403);
+  });
+
+  it('still refuses the other mining services and the old snapshot route', async () => {
+    const mw = createAccessMiddleware(portalStub());
+    const cookie = await signIn(mw);
+    const other = await call(mw, fakeReq({ url: `${HOSTED}/RW_MiningSites_Monitor/FeatureServer/0/query?f=json`, headers: { cookie } }));
+    expect(other.res.statusCode).toBe(403);
+    // The bundled snapshot is gone: the route is no longer the access server's.
+    const old = await call(mw, fakeReq({ url: '/api/data/food-basket', headers: { cookie } }));
+    expect(old.next).toHaveBeenCalled();
   });
 });
 

@@ -4,18 +4,18 @@ Date: 2026-12-01 · Status: draft for approval
 
 ## 1. Intent
 
-A web app that shows GeoHub staff two things on a map, read **live** from the GeoHub feature layers:
+A web app that shows Ministry staff two things on a map, read **live** from the portal's feature layers:
 
 1. **Youth Demographics**: where Rwanda's youth (16–30) live, by district, age group and sex (methodology phase 1).
 2. **Economic Opportunity Mapping**: where existing economic activity is, by sector (methodology phase 2).
 
-Our job is the UI/UX layer. The data, its collection and its analysis stay in GeoHub / ArcGIS Pro. The app has to look **premium and professional**, a step above the Ministry's current Experience Builder statistics page, and match the chart quality of `School_report`.
+Our job is the UI/UX layer. The data, its collection and its analysis stay in the portal / ArcGIS Pro. The app has to look **premium and professional**, a step above the Ministry's current Experience Builder statistics page, and match the chart quality of `School_report`.
 
 ## 2. Goals, non-goals, anti-goals
 
 **Goals**
 - Two map pages with linked charts. Clicking a district on the map or in a chart filters the whole page.
-- Live data from GeoHub, so republishing a layer updates the app with no code change for existing layers.
+- Live data from the portal, so republishing a layer updates the app with no code change for existing layers.
 - Room for the sectors and layers that aren't published yet ("data pending" rather than missing).
 - Light theme by default with a dark toggle.
 
@@ -25,15 +25,15 @@ Our job is the UI/UX layer. The data, its collection and its analysis stay in Ge
 - Public or anonymous access.
 
 **Anti-goals (a failure even if it works)**
-- The GeoHub token ends up in the browser, URL or localStorage.
+- The portal token ends up in the browser, URL or localStorage.
 - Personal data (owner names, phones, emails) shown in popups.
 - One layer's volume (Bralirwa, 6,501 points) silently dominates every chart and map.
 - A chart that suggests a district has "no opportunities" when the truth is that it simply wasn't surveyed.
 
 ## 3. Users and access
 
-- **Users:** signed-in GeoHub staff only.
-- **Sign-in:** reuse the access-server pattern from `Projects/Agriculture-and-Livestock/server/access-server.js`. The user posts their GeoHub username and password to our server, which calls `generateToken` (referer-bound to the request origin), keeps the token in a signed HttpOnly cookie, and proxies `/api/portal/srv/*` → `https://gh.space.gov.rw/server/*` with the token injected. The browser only ever talks to our origin. The portal is not framed, so the HTML rewriting and frame-header stripping in that file aren't needed. Keep only auth plus a JSON/binary pass-through proxy for `/server/rest/services/Hosted/{youth_district,Youth_Opportunities}/...` (an allowlist, not an open proxy).
+- **Users:** signed-in Ministry staff only.
+- **Sign-in:** reuse the access-server pattern from `Projects/Agriculture-and-Livestock/server/access-server.js`. The user posts their portal username and password to our server, which calls `generateToken` (referer-bound to the request origin), keeps the token in a signed HttpOnly cookie, and proxies `/api/portal/srv/*` → the portal's `/server/*` with the token injected. The browser only ever talks to our origin. The portal is not framed, so the HTML rewriting and frame-header stripping in that file aren't needed. Keep only auth plus a JSON/binary pass-through proxy for `/server/rest/services/Hosted/{youth_district,Youth_Opportunities}/...` (an allowlist, not an open proxy).
 - Session expiry gets a clean sign-in prompt, not a broken map.
 
 ## 4. Stack (follows `School_report/dashboard`)
@@ -46,7 +46,7 @@ React 18 + TypeScript + Vite, Tailwind, `@arcgis/core` (MapView, FeatureLayer, c
 - **Light theme, electric cobalt accent:** primary `#2563eb`, scale `#eef2ff / #93b4fd / #3b82f6 / #2563eb / #1e40af`, surfaces white cards on `#f7f8fa`, slate text. Dark theme uses separately chosen steps, not inverted colours (the School_report `theme.tsx` approach).
 - Sector colours are a fixed categorical palette, the same on the map, chips, legends and charts (see §7).
 - Font: Inter (self-hosted) with a system fallback. Numbers use tabular figures.
-- Basemap: a neutral light/dark basemap that needs no API key (builder's call: CARTO Positron / Dark Matter via `WebTileLayer`, or a GeoHub basemap through the proxy). It switches with the theme.
+- Basemap: a neutral light/dark basemap that needs no API key (builder's call: CARTO Positron / Dark Matter via `WebTileLayer`, or a portal basemap through the proxy). It switches with the theme.
 - Premium details: skeleton loaders, smooth filter transitions, a clear "Filtered: Gasabo ✕" pill, hover tooltips on everything, and empty and error states that explain themselves.
 
 ## 6. Page 1: Youth Demographics
@@ -104,7 +104,7 @@ Popups use a field **allowlist**, never `*`.
 
 ### 7a. Food basket sites (bundled, not live)
 
-The user chose to **bundle** the CSV (`Downloads/FoodBasketSites 1/FoodBasketSites/FoodBasketSitesJoined.csv`, 13,379 rows) instead of publishing it to GeoHub.
+The user chose to **bundle** the CSV (`Downloads/FoodBasketSites 1/FoodBasketSites/FoodBasketSitesJoined.csv`, 13,379 rows) instead of publishing it to the portal.
 
 - **Conversion script** `scripts/build-food-basket.mjs` (run by hand when the CSV changes; its output is committed): CSV → GeoJSON points from `x_long`/`y_lat`.
   - Drop rows with `todelete = yes` (160).
@@ -114,7 +114,7 @@ The user chose to **bundle** the CSV (`Downloads/FoodBasketSites 1/FoodBasketSit
   - Translate crops to English: Ibishyimbo → Beans, Ibigori → Maize, Ibirayi → Irish potato, Imyumbati → Cassava, Urutoki → Banana, Imboga → Vegetables, Ingano → Wheat, Umuceri → Rice, Imyembe → Mango, Avoca → Avocado, Soya → Soybean. Unknown names pass through unchanged.
   - Map coded fields through a lookup table in `scripts/food-basket-codes.json`. Until the user supplies the codes (see §11), labels show as "Code 6". About 3,870 sites have no survey attributes at all, and these show as "Not surveyed".
   - Output a compact GeoJSON file (expected 2–3 MB; gzip about 400 KB).
-- **Serving:** the file is **not** placed in `public/`. The server serves it at `/api/data/food-basket` **only to a signed-in session**, so it gets the same protection as the GeoHub layers.
+- **Serving:** the file is **not** placed in `public/`. The server serves it at `/api/data/food-basket` **only to a signed-in session**, so it gets the same protection as the live layers.
 - **Map:** a client-side `GeoJSONLayer` with the same clustering and sector colour as the other Agriculture layers. District filtering uses a client-side `definitionExpression` on `district_id`.
 - **Charts** (shown when the Agriculture chip is on): sites and hectares by district, top crops by season (A/B/C), and the share of sites with irrigation or terraces once the codes are known.
 - Its counts are computed on the client and merged with the server-side statistics from the live layers.
@@ -140,10 +140,10 @@ Within A, the layouts considered were map-first with floating panels, a sidebar 
 
 ## 10. Decided by the user
 - Custom React app (A), with charts in the style of School_report.
-- Signed-in GeoHub staff only.
+- Signed-in Ministry staff only.
 - Layout B; light theme; electric cobalt.
 - Economic page lists existing opportunities. Per-youth ranking is deferred.
-- Food basket CSV is bundled with the app (option 2), not published to GeoHub.
+- Food basket CSV is bundled with the app (option 2), not published to the portal.
 - Branding: **Ministry of Youth and Arts** name with the Rwanda coat of arms (`Downloads/Coat.png`, copied to `src/assets/coat-of-arms.png`) in the header and on the sign-in page. Product subtitle: "Youth Economic Opportunity Mapping".
 
 ## 11. Builder's calls (made in this doc; open to correction)

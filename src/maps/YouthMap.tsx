@@ -5,26 +5,72 @@ import MapView from '@arcgis/core/views/MapView';
 import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
 import ClassBreaksRenderer from '@arcgis/core/renderers/ClassBreaksRenderer';
 import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
+import FeatureEffect from '@arcgis/core/layers/support/FeatureEffect';
+import FeatureFilter from '@arcgis/core/layers/support/FeatureFilter';
 import Extent from '@arcgis/core/geometry/Extent';
 import type FeatureLayerView from '@arcgis/core/views/layers/FeatureLayerView';
 import { SERVICES, layerUrl } from '../lib/api';
 import { districtWhere } from '../config/sectors';
-import { classBreaks, type District } from '../data/youth';
+import { equalIntervals, groupCount, groupLabel, spreadRamp, type AgeFilter, type District, type SexFilter } from '../data/youth';
+import type { DistrictLabour } from '../data/labour';
+import { NEET_COLOR } from '../charts/youthCharts';
 import { compact, fmt, pct } from '../lib/format';
 import { COLORS, type Mode } from '../theme';
-import { RWANDA_EXTENT, loadBasemapChoice, makeBasemap } from './basemap';
+import { DEFAULT_BASEMAP, PAN_LIMIT, RWANDA_EXTENT, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
-
-export type YouthMetric = 'total' | 'youthPct';
+import { createRwandaMask } from './rwandaMask';
+import MapLegend, { rampItems } from './MapLegend';
 
 interface Props {
   districts: District[];
-  metric: YouthMetric;
   selected: string | null;
   /** Province shown on the map, or 'all'. */
   province: string;
   onSelect: (id: string | null) => void;
   mode: Mode;
+  /** What the districts are shaded by. */
+  metric?: YouthMetric;
+  /** District labour indicators (NEET shading and the hover card). */
+  labour?: Map<string, DistrictLabour>;
+  /** Population shading for one age group and/or sex. */
+  age?: AgeFilter;
+  sex?: SexFilter;
+}
+
+export type YouthMetric = 'youth' | 'neet';
+
+const NO_LABOUR = new Map<string, DistrictLabour>();
+
+/** Light to dark amber: NEET is a problem indicator, kept apart from the blue population scale. */
+const NEET_RAMP = {
+  light: ['#fef3c7', '#fde68a', '#fbbf24', '#f59e0b', '#b45309'],
+  dark: ['#451a03', '#78350f', '#b45309', '#f59e0b', '#fcd34d'],
+} as const;
+
+/**
+ * District shading from a value per district id, in equal-interval classes (every colour covers the same
+ * range). The values are joined to the district shapes in Arcade, since they are computed here
+ * (an age group and sex, or the NEET table, which has no shapes).
+ */
+function classRenderer(values: Map<string, number>, ramp: readonly string[], mode: Mode) {
+  const edges = equalIntervals([...values.values()]);
+  const colors = spreadRamp(ramp, edges.length - 1);
+  const dict = Object.fromEntries(values);
+  const outline = { color: mode === 'dark' ? [11, 17, 32, 0.9] : [255, 255, 255, 0.95], width: 0.8 };
+  return {
+    renderer: new ClassBreaksRenderer({
+      valueExpression: `var d = Dictionary(${JSON.stringify(JSON.stringify(dict))}); var k = $feature.district_id; IIf(HasKey(d, k), d[k], -1)`,
+      defaultSymbol: new SimpleFillSymbol({ color: [203, 213, 225, 0.6], outline }),
+      defaultLabel: 'No data',
+      classBreakInfos: colors.map((color, i) => ({
+        minValue: edges[i],
+        maxValue: edges[i + 1],
+        symbol: new SimpleFillSymbol({ color, outline }),
+      })),
+    }),
+    edges,
+    colors,
+  };
 }
 
 /** Map filter for one province, by district id (ids are two digits, so this is safe SQL). */
@@ -34,30 +80,12 @@ export function provinceWhere(province: string, districts: District[]): string {
   return ids.length ? `district_id IN (${ids.join(',')})` : '1=1';
 }
 
-const FIELD: Record<YouthMetric, string> = { total: 'total_youth_number', youthPct: 'youth_percentage' };
-
-function buildRenderer(values: number[], metric: YouthMetric, mode: Mode) {
-  const ramp = COLORS[mode].accentScale;
-  const breaks = classBreaks(values);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const edges = [min, ...breaks, max];
-  const outline = { color: mode === 'dark' ? [11, 17, 32, 0.9] : [255, 255, 255, 0.95], width: 0.8 };
-  return {
-    renderer: new ClassBreaksRenderer({
-      field: FIELD[metric],
-      classBreakInfos: ramp.map((color, i) => ({
-        minValue: edges[i],
-        maxValue: i === ramp.length - 1 ? max + 1 : edges[i + 1],
-        symbol: new SimpleFillSymbol({ color, outline }),
-      })),
-    }),
-    edges,
-  };
-}
-
-export default function YouthMap({ districts, metric, selected, province, onSelect, mode }: Props) {
+export default function YouthMap({
+  districts, selected, province, onSelect, mode, metric = 'youth', labour = NO_LABOUR, age = 'all', sex = 'all',
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
+  /** The map's whole box: what the expand button shows full screen. */
+  const boxRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<MapView | null>(null);
   const layerRef = useRef<FeatureLayer | null>(null);
   const lvRef = useRef<FeatureLayerView | null>(null);
@@ -69,8 +97,23 @@ export default function YouthMap({ districts, metric, selected, province, onSele
   const [failed, setFailed] = useState(false);
 
   const byId = useMemo(() => new Map(districts.map((d) => [d.id, d])), [districts]);
-  const values = useMemo(() => districts.map((d) => (metric === 'total' ? d.total : d.youthPct)), [districts, metric]);
-  const { renderer, edges } = useMemo(() => buildRenderer(values.length ? values : [0], metric, mode), [values, metric, mode]);
+  const showNeet = metric === 'neet' && [...labour.values()].some((l) => l.neet !== null);
+  // Classes span the districts on show (the province picked), so its differences stay visible.
+  const shown = useMemo(() => (province === 'all' ? districts : districts.filter((d) => d.province === province)), [districts, province]);
+  const values = useMemo(() => {
+    if (showNeet) {
+      return new Map(shown.flatMap((d) => {
+        const v = labour.get(d.id)?.neet;
+        return v === null || v === undefined ? [] : [[d.id, v] as [string, number]];
+      }));
+    }
+    return new Map(shown.map((d) => [d.id, groupCount(d, age, sex)]));
+  }, [showNeet, shown, labour, age, sex]);
+  const { renderer, edges, colors } = useMemo(
+    () => classRenderer(values, showNeet ? NEET_RAMP[mode] : COLORS[mode].accentScale, mode),
+    [values, showNeet, mode],
+  );
+  const group = groupLabel(age, sex);
 
   // Create the view once.
   useEffect(() => {
@@ -84,19 +127,21 @@ export default function YouthMap({ districts, metric, selected, province, onSele
       opacity: 0.82,
       definitionExpression: provinceWhere(province, districts),
     });
-    const map = new ArcGISMap({ basemap: makeBasemap(loadBasemapChoice()), layers: [layer] });
+    // Shading outside Rwanda, above the districts (their shapes reach into Lake Kivu).
+    const mask = createRwandaMask(DEFAULT_BASEMAP);
+    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [layer, mask.layer] });
     const view = new MapView({
       container: host.current,
       map,
       extent: new Extent(RWANDA_EXTENT),
-      constraints: { minZoom: 7, snapToZoom: false },
+      constraints: { minZoom: 7, snapToZoom: false, rotationEnabled: false, geometry: new Extent(PAN_LIMIT) },
       ui: { components: ['zoom'] },
       highlightOptions: { color: [37, 99, 235, 1], haloOpacity: 1, fillOpacity: 0.12 },
       popupEnabled: false,
     });
     viewRef.current = view;
     layerRef.current = layer;
-    const stopControls = addMapControls(view);
+    const stopControls = addMapControls(view, mask.restyle, boxRef.current);
     // A view torn down by unmount (or React StrictMode's dev double mount) rejects its loads; that is not a failure.
     let live = true;
     view.whenLayerView(layer).then((lv) => live && (lvRef.current = lv as FeatureLayerView)).catch(() => live && setFailed(true));
@@ -135,6 +180,18 @@ export default function YouthMap({ districts, metric, selected, province, onSele
   useEffect(() => {
     if (layerRef.current) layerRef.current.renderer = renderer;
   }, [renderer]);
+
+  // A picked district keeps its colour; the rest of the province fades to grey, so the map shows the pick.
+  useEffect(() => {
+    const layer = layerRef.current;
+    if (!layer) return;
+    layer.featureEffect = selected
+      ? new FeatureEffect({
+        filter: new FeatureFilter({ where: districtWhere(selected) }),
+        excludedEffect: 'grayscale(100%) opacity(35%)',
+      })
+      : null;
+  }, [selected]);
 
   // The province filter applies to the map as well as the charts.
   useEffect(() => {
@@ -177,44 +234,64 @@ export default function YouthMap({ districts, metric, selected, province, onSele
     };
   }, [selected, province]);
 
+  const selectedDistrict = selected ? byId.get(selected) : undefined;
+  const selectedRaw = selected ? values.get(selected) : undefined;
+  const selectedValue = selectedRaw === undefined ? 'no data' : showNeet ? `${selectedRaw.toFixed(1)}%` : fmt(selectedRaw);
   const hovered = hover ? byId.get(hover.id) : undefined;
-  const fmtEdge = (v: number) => (metric === 'total' ? compact(v) : `${v.toFixed(1)}%`);
+  const hoveredLabour = hover ? labour.get(hover.id) : undefined;
 
   return (
-    <div className="relative h-full min-h-[420px] overflow-hidden rounded-xl border border-line bg-surface">
+    <div ref={boxRef} className="relative h-full min-h-[340px] overflow-hidden sm:min-h-[420px] rounded-xl border border-line bg-surface">
       <div ref={host} className="absolute inset-0" />
 
       {failed && (
         <div className="absolute inset-0 grid place-items-center bg-card/80 p-6 text-center text-sm text-ink2">
-          The district map could not be loaded from GeoHub. The charts still use the latest data.
+          The district map could not be loaded. The charts still use the latest data.
         </div>
       )}
 
       {hovered && hover && (
-        <div className="pointer-events-none absolute z-10 min-w-[180px] rounded-lg border border-line bg-card px-3 py-2 text-xs shadow-card"
-          style={{ left: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 200), top: hover.y + 14 }}>
+        <div className="pointer-events-none absolute z-10 min-w-[220px] rounded-lg border border-line bg-card px-3 py-2 text-xs shadow-card"
+          style={{ left: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 240), top: hover.y + 14 }}>
           <p className="text-sm font-semibold text-ink">{hovered.name}</p>
           <p className="text-muted">{hovered.province}</p>
           <div className="tabular mt-1.5 space-y-0.5 text-ink2">
+            {!showNeet && (age !== 'all' || sex !== 'all') && (
+              <p className="flex justify-between gap-4 text-accent-strong">
+                <span>{group}</span>
+                <b>{fmt(groupCount(hovered, age, sex))} · {pct(groupCount(hovered, age, sex), hovered.total)}</b>
+              </p>
+            )}
             <p className="flex justify-between gap-4"><span>Youth (16–30)</span><b className="text-ink">{fmt(hovered.total)}</b></p>
-            <p className="flex justify-between gap-4"><span>Female</span><b className="text-ink">{pct(hovered.female, hovered.total)}</b></p>
-            <p className="flex justify-between gap-4"><span>Youth share</span><b className="text-ink">{hovered.youthPct.toFixed(1)}%</b></p>
+            <p className="flex justify-between gap-4"><span>Male</span><b className="text-ink">{fmt(hovered.male)} · {pct(hovered.male, hovered.total)}</b></p>
+            <p className="flex justify-between gap-4"><span>Female</span><b className="text-ink">{fmt(hovered.female)} · {pct(hovered.female, hovered.total)}</b></p>
           </div>
+          {hoveredLabour && (
+            <div className="tabular mt-1.5 space-y-0.5 border-t border-line pt-1.5 text-ink2">
+              {hoveredLabour.neet !== null && (
+                <p className="flex justify-between gap-4"><span>Youth NEET</span><b style={{ color: NEET_COLOR[mode] }}>{hoveredLabour.neet.toFixed(1)}%</b></p>
+              )}
+              {hoveredLabour.unemployment !== null && (
+                <p className="flex justify-between gap-4"><span>Unemployment (16+)</span><b className="text-ink">{hoveredLabour.unemployment.toFixed(1)}%</b></p>
+              )}
+              {hoveredLabour.earnings !== null && (
+                <p className="flex justify-between gap-4"><span>Median monthly pay</span><b className="text-ink">{fmt(hoveredLabour.earnings)} RWF</b></p>
+              )}
+              <p className="text-[10.5px] text-muted">Labour Force Survey {hoveredLabour.year ?? ''}</p>
+            </div>
+          )}
         </div>
       )}
 
-      <div className="absolute bottom-3 left-3 rounded-lg border border-line bg-card/95 px-3 py-2 text-[11px] text-ink2 shadow-card">
-        <p className="mb-1.5 font-semibold text-ink">{metric === 'total' ? 'Youth population' : 'Youth share of population'}</p>
-        <div className="flex">
-          {COLORS[mode].accentScale.map((c) => (
-            <span key={c} className="h-2.5 w-9 first:rounded-l last:rounded-r" style={{ background: c }} />
-          ))}
-        </div>
-        <div className="tabular mt-1 flex justify-between gap-3 text-muted">
-          <span>{fmtEdge(edges[0])}</span>
-          <span>{fmtEdge(edges[edges.length - 1])}</span>
-        </div>
-      </div>
+      <MapLegend
+        title={showNeet ? 'Youth NEET rate per district' : `${group} per district`}
+        items={rampItems(colors, edges, showNeet ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : compact)}
+        note={[
+          selectedDistrict ? `${selectedDistrict.name}: ${selectedValue}` : '',
+          `Equal steps of ${showNeet ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : compact(edges[1] - edges[0])}`,
+          province === 'all' ? '' : `${province} only`,
+        ].filter(Boolean).join(' · ')}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageMixOption, ageOption, ageSexOption, districtRankOption, provinceOption } from './youthCharts';
+import { ageMixOption, ageOption, ageSexOption, districtRankOption, neetRankOption, provinceOption } from './youthCharts';
 import type { District } from '../data/youth';
 
 const make = (i: number): District => ({
@@ -38,6 +38,17 @@ describe('districtRankOption', () => {
   it('keeps every bar at full strength without a selection', () => {
     const bars = (districtRankOption(THIRTY, null, 'light') as unknown as Opt).series[0].data as Bar[];
     expect(bars.every((b) => b.itemStyle.opacity === 1)).toBe(true);
+  });
+
+  it('counts and ranks the picked sex and age group', () => {
+    const a = { ...make(0), id: 'a', name: 'A', total: 100, female: 70, male: 30, sexByAge: { female: [30, 25, 15], male: [10, 10, 10] } } as District;
+    const b = { ...make(1), id: 'b', name: 'B', total: 120, female: 50, male: 70, sexByAge: { female: [20, 20, 10], male: [30, 20, 20] } } as District;
+    const women = districtRankOption([a, b], null, 'light', 'all', 'female') as unknown as Opt;
+    expect(women.yAxis.data).toEqual(['A', 'B']);
+    expect((women.series[0].data as Bar[]).map((d) => d.value)).toEqual([70, 50]);
+    expect(women.series[0].name).toBe('Young women (16–30)');
+    const men2125 = districtRankOption([a, b], null, 'light', 1, 'male') as unknown as Opt;
+    expect((men2125.series[0].data as Bar[]).map((d) => d.value)).toEqual([20, 10]);
   });
 });
 
@@ -103,5 +114,17 @@ describe('provinceOption with a province chosen', () => {
   it('shows the national total when no province is chosen', () => {
     const o = provinceOption([{ name: 'A', total: 300 }, { name: 'B', total: 100 }], 'light', 'all') as unknown as { title: { text: string; subtext: string } };
     expect(o.title.subtext).toBe('youth');
+  });
+});
+describe('neetRankOption', () => {
+  const rows = [
+    { id: '11', name: 'Nyarugenge', province: 'Kigali', neet: 19.4, unemployment: 12.4, earnings: 80000 },
+    { id: '22', name: 'Gisagara', province: 'South', neet: 35.5, unemployment: 12.3, earnings: 26000 },
+  ];
+
+  it('lists districts highest NEET first and dims the others when one is selected', () => {
+    const o = neetRankOption(rows, '11', 'light', 2025) as { yAxis: { data: string[] }; series: { data: { value: number; itemStyle: { opacity: number } }[] }[] };
+    expect(o.yAxis.data).toEqual(['Gisagara', 'Nyarugenge']);
+    expect(o.series[0].data.map((d) => d.itemStyle.opacity)).toEqual([0.45, 1]);
   });
 });

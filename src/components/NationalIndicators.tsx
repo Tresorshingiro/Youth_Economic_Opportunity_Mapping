@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { Info } from 'lucide-react';
 import EChart from './EChart';
-import { ChartCard, KpiCard } from './Cards';
-import { activityOption, employersOption, internetOption, labourOption, neetEducationOption, provinceCompareOption, schoolRatesOption } from '../charts/statsCharts';
+import { ChartCard, KpiCard, ShareBar } from './Cards';
+import { SEX_COLORS } from '../charts/youthCharts';
+import { activityOption, employersOption, internetOption, labourOption, neetEducationOption, provinceCompareOption } from '../charts/statsCharts';
 import { shortProvince } from '../data/stats';
 import { useYouthStats } from '../hooks/useYouthStats';
 import { compact, fmt } from '../lib/format';
@@ -20,12 +21,12 @@ function NationalOnly() {
 }
 
 function Unavailable() {
-  return <p className="py-6 text-center text-sm text-muted">This table could not be loaded from GeoHub.</p>;
+  return <p className="py-6 text-center text-sm text-muted">This table could not be loaded.</p>;
 }
 
 /**
- * National (and provincial) youth indicators from the Ministry's statistics tables on
- * GeoHub. Survey figures, so the district filter does not apply; a chosen province is
+ * National (and provincial) youth indicators from the Ministry's statistics tables.
+ * Survey figures, so the district filter does not apply; a chosen province is
  * highlighted where the table has provinces.
  */
 export default function NationalIndicators({ province, mode }: { province: string; mode: Mode }) {
@@ -45,10 +46,16 @@ export default function NationalIndicators({ province, mode }: { province: strin
     [ict, highlight, mode],
   );
   const internetOpt = useMemo(() => internetOption(ict?.internet ?? [], mode), [ict, mode]);
-  const ratesOpt = useMemo(() => schoolRatesOption(education?.rates ?? [], mode), [education, mode]);
   const activityOpt = useMemo(() => activityOption(economy?.activities ?? [], mode), [economy, mode]);
   const employersOpt = useMemo(() => employersOption(economy?.employers ?? [], mode), [economy, mode]);
 
+  // The table gives each sex's share of NEET youth (female + male = 100%); turned into counts here.
+  const neetSplit = neet?.latest && neet.latest.count > 0 && neet.latest.female + neet.latest.male > 0
+    ? {
+      female: Math.round((neet.latest.count * neet.latest.female) / (neet.latest.female + neet.latest.male)),
+      male: Math.round((neet.latest.count * neet.latest.male) / (neet.latest.female + neet.latest.male)),
+    }
+    : null;
   const lit = education?.national;
   // Province figures where the table has them; everything else stays national and says so.
   const litProv = highlight ? education?.byProvince.find((r) => r.province === highlight) : undefined;
@@ -63,7 +70,7 @@ export default function NationalIndicators({ province, mode }: { province: strin
         <div>
           <h2 id="national-indicators" className="text-lg font-semibold tracking-tight text-ink">National youth indicators</h2>
           <p className="mt-0.5 max-w-3xl text-sm text-muted">
-            Survey figures from the Ministry's youth statistics tables on GeoHub.
+            Survey figures from the Ministry's youth statistics tables.
             {growth !== null && population?.now && <> Youth population: {compact(population.before!)} in EICV5 (2018), {compact(population.now)} in EICV7 (2025), {growth >= 0 ? '+' : ''}{growth.toFixed(0)}%.</>}
           </p>
         </div>
@@ -76,7 +83,14 @@ export default function NationalIndicators({ province, mode }: { province: strin
         <KpiCard accent loading={loading} label={nat('Youth unemployment')} value={p1(labour?.latest?.unemploymentRate)}
           sub={labour?.latest ? `${labour.latest.period} · ${compact(labour.latest.labourForce)} in labour force` : 'Not available'} />
         <KpiCard loading={loading} label={nat('NEET youth')} value={p1(neet?.latest?.rate)}
-          sub={neet?.latest ? `${compact(neet.latest.count)} youth · ${neet.latest.female}% female` : 'Not available'} />
+          sub={neetSplit ? `${compact(neetSplit.female)} female · ${compact(neetSplit.male)} male` : 'Not available'}
+          title={neet?.latest ? `${fmt(neet.latest.count)} NEET youth (${neet.latest.period}): ${neet.latest.female}% female, ${neet.latest.male}% male` : undefined}
+          footer={neetSplit ? (
+            <ShareBar label={`NEET youth: ${neet!.latest!.female}% female, ${neet!.latest!.male}% male`} parts={[
+              { key: 'female', name: 'Female', value: neetSplit.female, color: SEX_COLORS[mode].female },
+              { key: 'male', name: 'Male', value: neetSplit.male, color: SEX_COLORS[mode].male },
+            ]} />
+          ) : undefined} />
         {litProv ? (
           <KpiCard loading={loading} label={`Literacy · ${highlight}`} value={p1(litProv.literacy)}
             sub={`National ${p1(lit?.literacy)}${litProv.literacyBefore !== null ? ` · ${p1(litProv.literacyBefore)} in ${lit?.yearBefore}` : ''}`} />
@@ -122,9 +136,6 @@ export default function NationalIndicators({ province, mode }: { province: strin
           {ict ? <EChart option={internetOpt} height={250} label="Youth internet use, urban and rural" /> : <Unavailable />}
         </ChartCard>
 
-        <ChartCard action={badge} title="School progression" subtitle="Promotion, repetition and dropout rates by level · 2025" loading={loading} className="xl:col-span-2">
-          {education ? <EChart option={ratesOpt} height={230} label="Promotion, repetition and dropout rates by school level" /> : <Unavailable />}
-        </ChartCard>
 
         <ChartCard action={badge} title="Who employs working youth" subtitle="EICV7" loading={loading}>
           {economy ? <EChart option={employersOpt} height={230} label="Share of working youth by employer type" /> : <Unavailable />}

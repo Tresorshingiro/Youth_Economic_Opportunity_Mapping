@@ -1,5 +1,5 @@
 /**
- * National youth indicators from the GeoHub "YOUTH STATISTICAL" tables behind the
+ * National youth indicators from the "YOUTH STATISTICAL" tables behind the
  * Ministry's Experience Builder statistics page. Each table packs several small
  * datasets into one sheet (a row fills only the columns of its dataset), so each
  * parser picks the rows that carry its columns.

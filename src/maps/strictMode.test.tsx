@@ -37,6 +37,14 @@ const fake = vi.hoisted(() => {
     queryExtent() {
       return Promise.resolve({ extent: { expand() { return this; } } });
     }
+    edits: { addFeatures?: unknown[] }[] = [];
+    queryObjectIds() {
+      return Promise.resolve([]);
+    }
+    applyEdits(e: { addFeatures?: unknown[] }) {
+      this.edits.push(e);
+      return Promise.resolve({});
+    }
   }
   class MapStub {
     layers: Layer[];
@@ -55,10 +63,12 @@ const fake = vi.hoisted(() => {
   const views: View[] = [];
   class View {
     map: MapStub;
+    constraints: unknown;
     added: { widget: Record<string, unknown>; position: unknown }[] = [];
-    ui = { add: (widget: Record<string, unknown>, position: unknown) => this.added.push({ widget, position }) };
-    constructor(p: { map: MapStub }) {
+    ui = { add: (widget: Record<string, unknown>, position: unknown) => this.added.push({ widget, position }), remove() {} };
+    constructor(p: { map: MapStub; constraints?: unknown }) {
       this.map = p.map;
+      this.constraints = p.constraints;
       views.push(this);
     }
     on() {
@@ -95,21 +105,39 @@ vi.mock('@arcgis/core/views/MapView', () => ({ default: fake.View }));
 vi.mock('@arcgis/core/layers/FeatureLayer', () => ({ default: fake.Layer }));
 vi.mock('@arcgis/core/layers/GeoJSONLayer', () => ({ default: fake.Layer }));
 vi.mock('@arcgis/core/layers/WebTileLayer', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/layers/GraphicsLayer', () => ({
+  default: class extends fake.Layer {
+    graphics: unknown[] = [];
+    removeAll() { this.graphics = []; }
+    addMany(g: unknown[]) { this.graphics.push(...g); }
+  },
+}));
+vi.mock('@arcgis/core/Graphic', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/geometry/Polygon', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/geometry/Polyline', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/symbols/SimpleLineSymbol', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/Basemap', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/renderers/SimpleRenderer', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/renderers/ClassBreaksRenderer', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/layers/support/FeatureEffect', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/layers/support/FeatureFilter', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/symbols/SimpleMarkerSymbol', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/symbols/SimpleFillSymbol', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/PopupTemplate', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/geometry/Extent', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/widgets/Home', () => ({ default: fake.tagged('Home') }));
 vi.mock('@arcgis/core/widgets/Expand', () => ({ default: fake.tagged('Expand') }));
+vi.mock('@arcgis/core/widgets/Fullscreen', () => ({ default: fake.tagged('Fullscreen') }));
 vi.mock('@arcgis/core/widgets/BasemapGallery', () => ({ default: fake.tagged('BasemapGallery') }));
 vi.mock('@arcgis/core/widgets/BasemapGallery/support/LocalBasemapsSource', () => ({ default: fake.tagged('LocalBasemapsSource') }));
 vi.mock('@arcgis/core/core/reactiveUtils', () => ({ watch: () => ({ remove() {} }) }));
+vi.mock('./rwandaMask', () => ({
+  createRwandaMask: () => ({ layer: new fake.Layer({ title: 'Outside Rwanda' }), restyle() {} }),
+}));
 
 import YouthMap from './YouthMap';
 import EconomyMap from './EconomyMap';
+import type { SectorId } from '../config/sectors';
 
 const flush = () => act(async () => {
   for (let i = 0; i < 10; i++) await Promise.resolve();
@@ -121,7 +149,7 @@ describe('maps under React StrictMode (dev double mount)', () => {
   it('YouthMap does not cover a working map with the failure message', async () => {
     render(
       <StrictMode>
-        <YouthMap districts={[]} metric="total" selected={null} province="all" onSelect={() => {}} mode="light" />
+        <YouthMap districts={[]} selected={null} province="all" onSelect={() => {}} mode="light" />
       </StrictMode>,
     );
     await flush();
@@ -131,8 +159,8 @@ describe('maps under React StrictMode (dev double mount)', () => {
   it('EconomyMap does not report layers as failed', async () => {
     render(
       <StrictMode>
-        <EconomyMap active={new Set(['finance'])} hiddenLayers={new Set()} selected={null} onSelect={() => {}} mode="light"
-          view="points" foodBasket={null} densityCounts={new Map()} whereCtx={ctx} />
+        <EconomyMap filter={{ active: new Set(['finance'] as SectorId[]), hidden: new Set() }} onFilter={() => {}} area={null} onSelect={() => {}} mode="light"
+          foodBasket={null} whereCtx={ctx} />
       </StrictMode>,
     );
     await flush();
@@ -144,8 +172,8 @@ describe('EconomyMap district filter', () => {
   it('gives each layer a filter it can run (FDA by name, garages by object id)', async () => {
     fake.instances.length = 0;
     render(
-      <EconomyMap active={new Set(['industry', 'transport', 'finance'])} hiddenLayers={new Set()} selected="12" onSelect={() => {}} mode="light"
-        view="points" foodBasket={null} densityCounts={new Map()} whereCtx={ctx} />,
+      <EconomyMap filter={{ active: new Set(['industry', 'transport', 'finance'] as SectorId[]), hidden: new Set() }} onFilter={() => {}} area={{ code: '12', level: 'district', names: { district: 'Gasabo' }, districtIds: ['12'] }} onSelect={() => {}} mode="light"
+        foodBasket={null} whereCtx={ctx} />,
     );
     await flush();
     const byTitle = (t: string) => fake.instances.find((l) => l.props.title === t)!;
@@ -161,6 +189,11 @@ describe('map controls', () => {
     const v = lastView();
     const home = v.added.find((a) => a.widget.kind === 'Home');
     expect(home, 'home button').toBeTruthy();
+    const full = v.added.find((a) => a.widget.kind === 'Fullscreen');
+    expect(full, 'expand button').toBeTruthy();
+    expect(full!.position).toBe('top-left');
+    // The whole map box goes full screen, so the legend and panels come along.
+    expect(full!.widget.element).toBeInstanceOf(HTMLElement);
     const expand = v.added.find((a) => a.widget.kind === 'Expand');
     expect(expand, 'basemap button').toBeTruthy();
     const gallery = expand!.widget.content as Record<string, unknown>;
@@ -171,18 +204,42 @@ describe('map controls', () => {
   }
 
   it('YouthMap has a home button and a basemap gallery, starting on satellite', async () => {
-    render(<YouthMap districts={[]} metric="total" selected={null} province="all" onSelect={() => {}} mode="light" />);
+    render(<YouthMap districts={[]} selected={null} province="all" onSelect={() => {}} mode="light" />);
     await flush();
     expectControls();
   });
 
   it('EconomyMap has a home button and a basemap gallery, starting on satellite', async () => {
     render(
-      <EconomyMap active={new Set(['finance'])} hiddenLayers={new Set()} selected={null} onSelect={() => {}} mode="light"
-        view="points" foodBasket={null} densityCounts={new Map()} whereCtx={ctx} />,
+      <EconomyMap filter={{ active: new Set(['finance'] as SectorId[]), hidden: new Set() }} onFilter={() => {}} area={null} onSelect={() => {}} mode="light"
+        foodBasket={null} whereCtx={ctx} />,
     );
     await flush();
     expectControls();
+  });
+});
+
+describe('Rwanda only', () => {
+  const lastView = () => fake.views[fake.views.length - 1] as unknown as { map: { layers: { props: Record<string, unknown> }[] }; constraints?: Record<string, unknown> };
+  const titles = () => lastView().map.layers.map((l) => l.props.title);
+
+  it('YouthMap shades outside Rwanda above the districts and keeps the view on the country', async () => {
+    render(<YouthMap districts={[]} selected={null} province="all" onSelect={() => {}} mode="light" />);
+    await flush();
+    expect(titles()).toEqual(['Youth population by district', 'Outside Rwanda']);
+    expect(lastView().constraints).toMatchObject({ geometry: expect.anything(), rotationEnabled: false });
+  });
+
+  it('EconomyMap shades outside Rwanda between the district outlines and the points', async () => {
+    render(
+      <EconomyMap filter={{ active: new Set(['finance'] as SectorId[]), hidden: new Set() }} onFilter={() => {}} area={null} onSelect={() => {}} mode="light"
+        foodBasket={null} whereCtx={ctx} />,
+    );
+    await flush();
+    const t = titles();
+    expect(t.slice(0, 3)).toEqual(['Districts', 'Outside Rwanda', 'Picked area']);
+    expect(t.indexOf('Bank branches')).toBeGreaterThan(2);
+    expect(lastView().constraints).toMatchObject({ geometry: expect.anything(), rotationEnabled: false });
   });
 });
 
@@ -191,17 +248,28 @@ describe('YouthMap province filter', () => {
     sexByAge: { male: [0, 0, 0] as [number, number, number], female: [0, 0, 0] as [number, number, number] }, youthPct: 0 });
   const districts = [d('11', 'City of Kigali'), d('12', 'City of Kigali'), d('51', 'Eastern Province')];
 
-  it('shows only the chosen province on the map, by district id (names in GeoHub are misspelt)', async () => {
+  it('shows only the chosen province on the map, by district id (names in the source data are misspelt)', async () => {
     fake.instances.length = 0;
-    const { rerender } = render(<YouthMap districts={districts} metric="total" selected={null} province="City of Kigali" onSelect={() => {}} mode="light" />);
+    const { rerender } = render(<YouthMap districts={districts} selected={null} province="City of Kigali" onSelect={() => {}} mode="light" />);
     await flush();
     const layer = fake.instances.find((l) => l.props.title === 'Youth population by district')!;
     expect(layer.definitionExpression).toBe("district_id IN ('11','12')");
-    rerender(<YouthMap districts={districts} metric="total" selected={null} province="Eastern Province" onSelect={() => {}} mode="light" />);
+    rerender(<YouthMap districts={districts} selected={null} province="Eastern Province" onSelect={() => {}} mode="light" />);
     await flush();
     expect(layer.definitionExpression).toBe("district_id IN ('51')");
-    rerender(<YouthMap districts={districts} metric="total" selected={null} province="all" onSelect={() => {}} mode="light" />);
+    rerender(<YouthMap districts={districts} selected={null} province="all" onSelect={() => {}} mode="light" />);
     await flush();
     expect(layer.definitionExpression).toBe('1=1');
+  });
+
+  it('greys out every district but the picked one', async () => {
+    fake.instances.length = 0;
+    const { rerender } = render(<YouthMap districts={districts} selected={null} province="all" onSelect={() => {}} mode="light" />);
+    await flush();
+    const layer = fake.instances.find((l) => l.props.title === 'Youth population by district')! as unknown as { featureEffect: { filter: { where: string } } | null };
+    expect(layer.featureEffect).toBeNull();
+    rerender(<YouthMap districts={districts} selected="12" province="all" onSelect={() => {}} mode="light" />);
+    await flush();
+    expect(layer.featureEffect?.filter.where).toBe("district_id = '12'");
   });
 });

@@ -15,7 +15,7 @@ import {
   type Population,
 } from '../data/stats';
 
-/** The Ministry's "YOUTH STATISTICAL" tables on GeoHub (one layer each). */
+/** The Ministry's "YOUTH STATISTICAL" tables (one layer each). */
 const TABLES = {
   population: 'population_characteristics',
   labour: 'labor_force',

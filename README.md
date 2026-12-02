@@ -1,21 +1,24 @@
 # Youth Economic Opportunity Mapping
 
-Ministry of Youth and Arts: a signed-in web app for GeoHub staff with two linked map-and-chart pages.
+Ministry of Youth and Arts: a signed-in web app for Ministry staff with two linked map-and-chart pages.
 
 - **Youth Demographics:** youth (16–30) by district, age group and sex, from `Hosted/youth_district`.
-- **Economic Opportunity Mapping:** existing economic activity by sector, from `Hosted/Youth_Opportunities` (16 layers), plus a bundled snapshot of food basket sites.
+- **Economic Opportunity Mapping:** existing economic activity by category (Mining is its own category; Bralirwa selling points sit under Industry & Manufacturing, hidden by default), from `Hosted/Youth_Opportunities` (16 layers), food basket sites (`FoodBasketSitesJoined`), health centres and health posts (`HealthCenters`, `HealthPosts`), registered mine sites (`RW_Mining_Register_Admin`), and TVET schools and universities (`Education_Facilities` layers 2 and 4; layer 2 holds every secondary school, so only `school_category = 'TVET'` is used).
 
-Data is read live from GeoHub (`gh.space.gov.rw`). Design: `docs/superpowers/specs/2026-12-01-youth-economic-opportunity-design.md`.
+Data is read live from the portal's feature services. Design: `docs/superpowers/specs/2026-12-01-youth-economic-opportunity-design.md`.
 
 ## How access works
 
-Users sign in with their GeoHub account. The Node server (`server/access.mjs`) exchanges the credentials for a GeoHub token and keeps it in an encrypted, HttpOnly session cookie. The browser never sees the token. Map and chart requests go to `/api/portal/srv/...`, which the server forwards to GeoHub with the token attached. Only these paths are forwarded:
+Users sign in with their portal account. The Node server (`server/access.mjs`) exchanges the credentials for a portal token and keeps it in an encrypted, HttpOnly session cookie. The browser never sees the token. Map and chart requests go to `/api/portal/srv/...`, which the server forwards to the portal with the token attached. Only these paths are forwarded:
 
 - `/rest/info`
 - `/rest/services/Hosted/youth_district/FeatureServer/...`
 - `/rest/services/Hosted/Youth_Opportunities/FeatureServer/...`
+- `/rest/services/Hosted/FoodBasketSitesJoined/FeatureServer/...`, `HealthPosts`, `HealthCenters`, `RW_Mining_Register_Admin` and `Rwanda_Village_to_Province_Administrative_Boundaries` (same form)
+- `/rest/services/Education_Facilities/FeatureServer/...` (not under `Hosted/`)
+- `/rest/services/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/...`: district youth NEET rate, unemployment and earnings (LFS 2025) on the Youth page; joined to districts by name. Every app user's account needs this item shared with it.
 
-Everything else returns 403. The food basket snapshot (`/api/data/food-basket`) is served only to signed-in sessions.
+Everything else returns 403.
 
 ## Run it
 
@@ -40,19 +43,34 @@ npm start          # production server on PORT (default 4180), serves dist/ + th
 
 Behind HTTPS in production, the session cookie is marked `Secure` automatically.
 
-## Add a new GeoHub layer
+## Add a new layer
 
-Add one entry to `LAYERS` in `src/config/sectors.ts`: the layer id, its sector, the name field, and the **allowlisted** popup fields. Never add contact or owner fields: `src/config/sectors.test.ts` fails the build if a known personal field appears in a popup. If the layer belongs to a pending sector, remove that sector from `PENDING_SECTORS`. A layer in a new service also needs that service added to the proxy allowlist in `server/access.mjs`.
+Add one entry to `LAYERS` in `src/config/sectors.ts`: the layer id, its sector, the name field, and the **allowlisted** popup fields. Never add contact or owner fields: `src/config/sectors.test.ts` fails the build if a known personal field appears in a popup. If the layer belongs to a pending sector, remove that sector from `PENDING_SECTORS`. A layer outside `Youth_Opportunities` names its service (`svc(id, EXTRA_SERVICES.x)`), and that service must be added to the proxy allowlist in `server/access.mjs`. Records that are not opportunities can be left out everywhere with `baseWhere` (the mining register leaves out known illegal, closed and abandoned sites this way).
 
-## Regenerate the food basket snapshot
+## Categories and locations
+
+On the Economic page, opportunity groupings (Trade & Commerce, Health, …) are called **categories**; "sector" always means Rwanda's administrative sector (Umurenge). In code the categories are still `SECTORS` / `SectorId`.
+
+The location filter goes Province › District › Sector › Cell › Village and is kept in the address as `?area=<code>` (`?district=` still works). Codes nest: province 1 digit, district 2, sector 4, cell 6, village 8. Sector, cell and village names and outlines come from `Rwanda_Village_to_Province_Administrative_Boundaries` (layer 53), one request per district. Each layer is filtered the deepest way it can be (`layerWhere` in `src/config/sectors.ts`):
+
+- layers with admin codes (most of `Youth_Opportunities`, health): `district_id`, `sector_id`, `cell_id` or `village_id`;
+- layers with names only: FDA industries and TVET schools by district/sector/cell/village name, the mining register by district/sector name (`nameDepth`);
+- below what a layer names, and for garages and universities (no admin fields) below district level: by location, testing each point against the area's village outlines;
+- food basket sites by their `village_id` (sites without one only appear at district level and above).
+
+Province and district totals come from the per-district counts already loaded; smaller areas are counted with one query per layer.
+
+## Food basket sites
+
+Read live from `FoodBasketSitesJoined` (about 13,000 sites). The service stores each site's outline; the app makes a point per site from `x_long`/`y_lat` so sites cluster at national scale, and draws the outlines when zoomed in close. Only the fields in `FOOD_BASKET_FIELDS` (`src/lib/api.ts`) are requested: contact names, phone numbers and usernames never reach the browser. Rows marked `todelete = yes` are left out. The service's `district_id` is empty, so a site's district is the first two digits of its admin sector code, or, without one, the district its location falls in. Kinyarwanda crop names are translated to English.
+
+## Maps
+
+Both maps open on Esri imagery (keyless tiles), brightened a little, with place labels once zoomed in. Everything outside Rwanda is shaded and the view cannot be panned away from the country. The outline used for the shading is `src/maps/rwanda-outline.json`, the union of the district shapes in `server/data/district-boundaries.json`. If those shapes change, regenerate it:
 
 ```bash
-npm run data:food-basket -- "C:\path\to\FoodBasketSitesJoined.csv"
+npm run data:rwanda-outline
 ```
-
-This writes `server/data/food-basket.geojson`. Rows marked `todelete = yes` are dropped. Contact names, phone numbers, usernames and GUIDs are never written. Kinyarwanda crop names are translated to English. Sites with no admin codes are assigned a district by location, using `server/data/district-boundaries.json`.
-
-Coded answers (`management`, `irrigation`, `infra`, `terraces`, `post_harvesting`, `site_location`) show as "Code N" until their labels are filled into `scripts/food-basket-codes.json`, for example `{ "irrigation": { "1": "Irrigated" } }`. Rerun the script after editing it.
 
 ## Data issues to report to the data team
 
@@ -60,4 +78,6 @@ Coded answers (`management`, `irrigation`, `infra`, `terraces`, `post_harvesting
 - `Trade_centres.covered/paved/stands` have inconsistent values (`nO`, `?`, blanks).
 - Several layers cover only 1–4 districts (shopping centres, coffee shops, international organisations, garages). The "Data coverage" chart shows this so gaps aren't read as a lack of opportunity.
 - Education, qualification and employment indicators have no source layer yet.
-- Not yet published: SACCOs and MFIs, mining and SEZ, TVET and universities, health, ICT, cooperatives, wetlands, infrastructure projects, and the green, creative, professional and construction sectors.
+- `FoodBasketSitesJoined.district_id` is empty for every row, and about a third of rows have no admin sector code either.
+- Three health posts have no district.
+- Not yet published: SACCOs and MFIs, special economic zones, TVET and universities, ICT, cooperatives, wetlands, infrastructure projects, and the green, creative, professional and construction sectors.

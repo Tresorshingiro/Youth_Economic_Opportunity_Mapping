@@ -38,12 +38,14 @@ export type Palette = (typeof COLORS)[Mode];
 /** One colour per sector, shared by map symbols, chips, legends and charts. */
 export const SECTOR_COLORS: Record<SectorId, { light: string; dark: string }> = {
   trade: { light: '#2563eb', dark: '#60a5fa' },
-  beverage: { light: '#64748b', dark: '#94a3b8' },
   industry: { light: '#f59e0b', dark: '#fbbf24' },
+  mining: { light: '#8b5e34', dark: '#c8a27a' },
   finance: { light: '#7c3aed', dark: '#a78bfa' },
   agriculture: { light: '#16a34a', dark: '#4ade80' },
   tourism: { light: '#e11d48', dark: '#fb7185' },
   transport: { light: '#0891b2', dark: '#22d3ee' },
+  health: { light: '#0f766e', dark: '#2dd4bf' },
+  education: { light: '#4f46e5', dark: '#818cf8' },
   partners: { light: '#db2777', dark: '#f472b6' },
 };
 

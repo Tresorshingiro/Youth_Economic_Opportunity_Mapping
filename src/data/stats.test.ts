@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { normalisePeriod, parseEconomy, parseEducation, parseIct, parseLabour, parseNeet, parsePopulation, shortProvince } from './stats';
 
-// Rows exactly as GeoHub returns them (blank columns omitted).
+// Rows exactly as the service returns them (blank columns omitted).
 const LABOUR = [
   { labor_type: 'OUTSIDE LABOUR FORCE', labor_number: 1457674, labor_type_period: '23-Aug' },
   { labor_type: 'OUTSIDE LABOUR FORCE', labor_number: 1663097, labor_type_period: '22-Aug' },
@@ -74,7 +74,7 @@ describe('normalisePeriod', () => {
 });
 
 describe('shortProvince', () => {
-  it('drops "Province", fixes the GeoHub typo and shortens Kigali', () => {
+  it('drops "Province", fixes the source-data typo and shortens Kigali', () => {
     expect(shortProvince('Estern Province')).toBe('Eastern');
     expect(shortProvince('City of Kigali')).toBe('Kigali');
     expect(shortProvince('Northern')).toBe('Northern');

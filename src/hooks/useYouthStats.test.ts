@@ -6,7 +6,7 @@ vi.mock('../lib/api', async (orig) => {
   return {
     ...real,
     queryAll: vi.fn(async (url: string) => {
-      if (url.includes('/neet/')) throw new Error('GeoHub down');
+      if (url.includes('/neet/')) throw new Error('service down');
       if (url.includes('/labor_force/')) return [{ unemployment_rate: 21, labour_force: 2072570, date_unemployment: '23-Aug' }];
       return [];
     }),

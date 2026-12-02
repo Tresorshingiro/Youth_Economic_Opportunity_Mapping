@@ -5,7 +5,7 @@ import { setAuthExpiredHandler } from './api';
 afterEach(() => setAuthExpiredHandler(null));
 
 describe('authInterceptor (review #2)', () => {
-  it('applies only to proxied GeoHub requests', () => {
+  it('applies only to proxied portal requests', () => {
     const re = authInterceptor.urls as RegExp;
     expect(re.test('http://localhost:5173/api/portal/srv/rest/services/Hosted/youth_district/FeatureServer/5/query')).toBe(true);
     expect(re.test('https://a.basemaps.cartocdn.com/light_all/7/1/1.png')).toBe(false);

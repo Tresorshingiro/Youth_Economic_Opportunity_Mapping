@@ -1,23 +1,47 @@
 import type { ReactNode } from 'react';
 import { Clock, X } from 'lucide-react';
 
-export function KpiCard({ label, value, sub, accent = false, loading = false }: {
+export function KpiCard({ label, value, sub, accent = false, loading = false, icon, footer, title }: {
   label: string;
   value: ReactNode;
   sub?: ReactNode;
   accent?: boolean;
   loading?: boolean;
+  /** Small icon beside the label. */
+  icon?: ReactNode;
+  /** A compact visual under the figures (e.g. a share bar). */
+  footer?: ReactNode;
+  /** Hover text explaining where the figure comes from. */
+  title?: string;
 }) {
   return (
-    <div className={`relative overflow-hidden rounded-xl border border-line bg-card px-4 py-3.5 shadow-card ${accent ? 'pt-[15px]' : ''}`}>
+    <div title={title} className={`relative flex flex-col overflow-hidden rounded-xl border border-line bg-card px-3 py-3 shadow-card sm:px-4 sm:py-3.5 ${accent ? 'pt-[13px] sm:pt-[15px]' : ''}`}>
       {accent && <span aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-accent" />}
-      <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{label}</p>
+      <p className="flex items-center gap-1.5 truncate text-[10px] font-semibold uppercase tracking-[0.06em] text-muted sm:text-[11px] sm:tracking-[0.08em]">
+        {icon && <span aria-hidden className="shrink-0 text-accent">{icon}</span>}
+        {label}
+      </p>
       {loading ? (
         <div className="skeleton mt-2 h-7 w-24" />
       ) : (
-        <p className={`tabular mt-1 text-[26px] font-semibold leading-tight tracking-tight ${accent ? 'text-accent-strong' : 'text-ink'}`}>{value}</p>
+        <p className={`tabular mt-1 truncate text-[21px] font-semibold sm:text-[26px] leading-tight tracking-tight ${accent ? 'text-accent-strong' : 'text-ink'}`}>{value}</p>
       )}
-      {sub && !loading && <p className="tabular mt-0.5 truncate text-xs text-muted">{sub}</p>}
+      {sub && !loading && <p className="tabular mt-0.5 line-clamp-2 text-[11px] text-muted sm:truncate sm:text-xs">{sub}</p>}
+      {footer && !loading && <div className="mt-auto pt-2.5">{footer}</div>}
+    </div>
+  );
+}
+
+/** A thin bar split into coloured shares, largest first. */
+export function ShareBar({ parts, label }: { parts: { key: string; value: number; color: string; name: string }[]; label: string }) {
+  const total = parts.reduce((a, p) => a + p.value, 0);
+  if (total <= 0) return <div className="h-1.5 rounded-full bg-surface" aria-hidden />;
+  return (
+    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-surface" role="img" aria-label={label}>
+      {parts.filter((p) => p.value > 0).map((p) => (
+        <span key={p.key} title={`${p.name}: ${Math.round((p.value / total) * 1000) / 10}%`}
+          style={{ width: `${(p.value / total) * 100}%`, background: p.color }} className="h-full first:rounded-l-full last:rounded-r-full" />
+      ))}
     </div>
   );
 }
@@ -31,8 +55,8 @@ export function ChartCard({ title, subtitle, action, children, loading = false, 
   className?: string;
 }) {
   return (
-    <section className={`rounded-xl border border-line bg-card p-4 shadow-card ${className}`} aria-busy={loading}>
-      <div className="mb-3 flex items-start justify-between gap-3">
+    <section className={`min-w-0 rounded-xl border border-line bg-card p-3 shadow-card sm:p-4 ${className}`} aria-busy={loading}>
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-ink">{title}</h3>
           {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}

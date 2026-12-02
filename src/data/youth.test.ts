@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classBreaks, classify, parseDistricts, provinceForSelection, summarize } from './youth';
+import { classBreaks, classify, parseDistricts, provinceForSelection, summarize , equalIntervals, groupCount, groupLabel, spreadRamp } from './youth';
 
 // Nyarugenge and Gasabo are real rows from youth_district_population; Huye is a consistent fixture.
 const ROWS = [
@@ -94,8 +94,45 @@ describe('classBreaks / classify', () => {
 });
 
 describe('parseDistricts province names', () => {
-  it('fixes the "Estern Province" typo in GeoHub', () => {
+  it('fixes the "Estern Province" typo in the source data', () => {
     const [d] = parseDistricts([{ district_id: '51', district: 'Rwamagana', province: 'Estern Province' }]);
     expect(d.province).toBe('Eastern Province');
+  });
+});
+describe('equalIntervals', () => {
+  it('splits the range into equal, rounded steps', () => {
+    expect(equalIntervals([31_000, 58_000, 72_000, 139_000])).toEqual([25_000, 50_000, 75_000, 100_000, 125_000, 150_000]);
+    const e = equalIntervals([17.5, 22, 35.5]);
+    const steps = e.slice(1).map((v, i) => Math.round((v - e[i]) * 100) / 100);
+    expect(new Set(steps).size).toBe(1);
+    expect(e[0]).toBeLessThanOrEqual(17.5);
+    expect(e[e.length - 1]).toBeGreaterThanOrEqual(35.5);
+    expect(e.length - 1).toBeLessThanOrEqual(5);
+  });
+
+  it('copes with a single value', () => {
+    expect(equalIntervals([5, 5])).toEqual([5, 6]);
+  });
+});
+
+describe('spreadRamp', () => {
+  it('keeps light and dark ends when fewer classes than colours', () => {
+    expect(spreadRamp(['a', 'b', 'c', 'd', 'e'], 3)).toEqual(['a', 'c', 'e']);
+    expect(spreadRamp(['a', 'b', 'c', 'd', 'e'], 5)).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+});
+
+describe('groupCount', () => {
+  const d = {
+    id: '11', name: 'X', province: 'P', total: 100, male: 45, female: 55, youthPct: 30,
+    age: { a16_20: 40, a21_25: 35, a26_30: 25 },
+    sexByAge: { male: [18, 15, 12] as [number, number, number], female: [22, 20, 13] as [number, number, number] },
+  };
+  it('counts one age group and/or sex', () => {
+    expect(groupCount(d)).toBe(100);
+    expect(groupCount(d, 'all', 'female')).toBe(55);
+    expect(groupCount(d, 1)).toBe(35);
+    expect(groupCount(d, 2, 'male')).toBe(12);
+    expect(groupLabel(1, 'female')).toBe('Young women (21–25)');
   });
 });

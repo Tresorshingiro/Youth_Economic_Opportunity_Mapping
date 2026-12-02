@@ -1,40 +1,70 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import '../lib/arcgis';
 import ArcGISMap from '@arcgis/core/Map';
 import MapView from '@arcgis/core/views/MapView';
 import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
 import GeoJSONLayer from '@arcgis/core/layers/GeoJSONLayer';
 import SimpleRenderer from '@arcgis/core/renderers/SimpleRenderer';
-import ClassBreaksRenderer from '@arcgis/core/renderers/ClassBreaksRenderer';
 import SimpleMarkerSymbol from '@arcgis/core/symbols/SimpleMarkerSymbol';
 import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
 import PopupTemplate from '@arcgis/core/PopupTemplate';
 import Extent from '@arcgis/core/geometry/Extent';
 import type FeatureLayerView from '@arcgis/core/views/layers/FeatureLayerView';
-import { LAYERS, districtWhere, layerWhere, popupSpec, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
+import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
+import Graphic from '@arcgis/core/Graphic';
+import Polygon from '@arcgis/core/geometry/Polygon';
+import Polyline from '@arcgis/core/geometry/Polyline';
+import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
+import { EXTRA_SERVICES, LAYERS, districtWhere, layerPath, layerWhere, popupSpec, sectorLabel, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
 import { toMapGeoJson } from '../data/foodBasket';
+import type { Area } from '../data/area';
+import { basketOutlineWhere, basketPointWhere, outerEdges } from './areaFocus';
+import { layerShown, type SectorFilter } from '../data/sectorFilter';
 import { SERVICES, layerUrl, type FoodBasket } from '../lib/api';
-import { classBreaks } from '../data/youth';
-import { compact } from '../lib/format';
-import { COLORS, SECTOR_COLORS, type Mode } from '../theme';
-import { RWANDA_EXTENT, isDarkBasemap, loadBasemapChoice, makeBasemap } from './basemap';
+import { fmt } from '../lib/format';
+import { SECTOR_COLORS, type Mode } from '../theme';
+import { DEFAULT_BASEMAP, PAN_LIMIT, RWANDA_EXTENT, isDarkBasemap, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
-
-export type EconomyView = 'points' | 'density';
+import { createRwandaMask } from './rwandaMask';
+import EconomyFilterPanel from './EconomyFilterPanel';
 
 interface Props {
-  active: Set<SectorId>;
-  hiddenLayers: Set<string>;
-  selected: string | null;
-  onSelect: (id: string | null) => void;
+  filter: SectorFilter;
+  onFilter: (f: SectorFilter) => void;
+  /** The picked area (province down to village), or null for all of Rwanda. */
+  area: Area | null;
+  /** Village outlines of a picked sector, cell or village (null for provinces and districts, or while loading). */
+  areaRings?: number[][][] | null;
+  /** A district clicked on the map (its code), or null to clear. */
+  onSelect: (code: string | null) => void;
   mode: Mode;
-  view: EconomyView;
   foodBasket: FoodBasket | null;
-  /** Opportunities per district for the active layers (density view). */
-  densityCounts: Map<string, number>;
   /** What each layer needs to filter to one district (names, located object ids). */
   whereCtx: WhereContext;
+  /** Records per sector and per layer in the current scope, for the filter panel. */
+  sectorCounts?: Partial<Record<SectorId, number>>;
+  layerCounts?: Map<string, number>;
+  shownTotal?: number;
+  scopeTotal?: number;
+  scopeLabel?: string;
 }
+
+/** Closer than this every site is drawn on its own, so its name can show. */
+const CLUSTER_MAX_SCALE = 40_000;
+/** Site names from about zoom 15. */
+const NAME_SCALE = 20_000;
+/** District names between the national view and street level. */
+const DISTRICT_LABELS = { minScale: 1_500_000, maxScale: 60_000 };
+
+/** Food basket site outlines from about zoom 13, where a site is big enough to see. */
+const OUTLINE_MIN_SCALE = 60_000;
+
+const FOCUS =[250, 178, 25] as const; // the picked area, amber as in School_report
+
+const hexRgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+const LABEL_TEXT ={ type: 'text' as const, color: '#ffffff', haloColor: [0, 0, 0, 0.7], haloSize: 1.25 };
 
 function popupFor(def: LayerDef): PopupTemplate {
   const spec = popupSpec(def);
@@ -50,44 +80,88 @@ function pointRenderer(sector: SectorId, mode: Mode) {
   return new SimpleRenderer({
     symbol: new SimpleMarkerSymbol({
       color: SECTOR_COLORS[sector][mode],
-      size: 7,
-      outline: { color: mode === 'dark' ? [11, 17, 32, 0.9] : [255, 255, 255, 0.95], width: 1 },
+      size: 9,
+      // A white ring keeps every colour readable over fields, forest and roofs.
+      outline: { color: [255, 255, 255, 0.95], width: 1.25 },
     }),
   });
 }
 
-function clusters(sector: SectorId, mode: Mode) {
+function clusters(sector: SectorId, mode: Mode, on: boolean) {
+  if (!on) return null;
   const color = SECTOR_COLORS[sector][mode];
   return {
     type: 'cluster' as const,
     clusterRadius: '60px',
-    clusterMinSize: '20px',
+    clusterMinSize: '18px',
     clusterMaxSize: '46px',
-    symbol: new SimpleMarkerSymbol({ color, outline: { color: [255, 255, 255, 0.9], width: 1.5 } }),
+    maxScale: CLUSTER_MAX_SCALE,
+    symbol: new SimpleMarkerSymbol({ color, outline: { color: [255, 255, 255, 0.95], width: 1.5 } }),
     labelingInfo: [{
       deconflictionStrategy: 'none' as const,
       labelExpressionInfo: { expression: "Text($feature.cluster_count, '#,###')" },
-      symbol: { type: 'text' as const, color: '#ffffff', font: { weight: 'bold' as const, family: 'Noto Sans', size: '10px' } },
+      symbol: { type: 'text' as const, color: '#ffffff', haloColor: [0, 0, 0, 0.45], haloSize: 1, font: { weight: 'bold' as const, family: 'Noto Sans', size: '10px' } },
       labelPlacement: 'center-center' as const,
     }],
     popupEnabled: false,
   };
 }
 
+function nameLabels(def: LayerDef) {
+  if (!def.nameField) return [];
+  return [{
+    labelExpressionInfo: { expression: `$feature.${def.nameField}` },
+    labelPlacement: 'above-center' as const,
+    minScale: NAME_SCALE,
+    symbol: { ...LABEL_TEXT, font: { family: 'Noto Sans', size: 9.5, weight: 'bold' as const } },
+  }];
+}
 
-export default function EconomyMap({ active, hiddenLayers, selected, onSelect, mode, view, foodBasket, densityCounts, whereCtx }: Props) {
+const districtLabels = [{
+  labelExpressionInfo: { expression: 'Upper($feature.district)' },
+  deconflictionStrategy: 'static' as const,
+  ...DISTRICT_LABELS,
+  symbol: { ...LABEL_TEXT, font: { family: 'Noto Sans', size: 9, weight: 'bold' as const } },
+}];
+
+interface Hover {
+  x: number;
+  y: number;
+  title: string;
+  sector: SectorId;
+  count: number | null; // cluster: sites in it
+}
+
+export default function EconomyMap({
+  filter, onFilter, area, areaRings = null, onSelect, mode, foodBasket, whereCtx,
+  sectorCounts = {}, layerCounts = new Map(), shownTotal = 0, scopeTotal = 0, scopeLabel = 'Rwanda',
+}: Props) {
   const host = useRef<HTMLDivElement>(null);
+  /** The map's whole box: what the expand button shows full screen. */
+  const boxRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<MapView | null>(null);
   const pointLayers = useRef(new Map<string, FeatureLayer | GeoJSONLayer>());
   const districtsRef = useRef<FeatureLayer | null>(null);
+  const maskRef = useRef<GraphicsLayer | null>(null);
+  const basketOutlineRef = useRef<FeatureLayer | null>(null);
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
+  const areaRef = useRef(area);
+  areaRef.current = area;
+  const focusRef = useRef<GraphicsLayer | null>(null);
   const [failedLayers, setFailedLayers] = useState<string[]>([]);
-  const [basemapId, setBasemapId] = useState<string>(loadBasemapChoice);
+  const [basemapId, setBasemapId] = useState<string>(DEFAULT_BASEMAP);
+  const [clustered, setClustered] = useState(true);
+  const [showDistricts, setShowDistricts] = useState(true);
+  const [hover, setHover] = useState<Hover | null>(null);
+  // The filter panel lives in the map's own top-left column, under zoom and Home; React renders into it.
+  const [panelHost] = useState(() => {
+    const el = document.createElement('div');
+    el.style.pointerEvents = 'auto';
+    return el;
+  });
 
-  // View, district outlines and the GeoHub point layers: created once.
+  // View, district outlines and the service point layers: created once.
   useEffect(() => {
     if (!host.current) return;
     const districts = new FeatureLayer({
@@ -95,68 +169,138 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
       outFields: ['district_id', 'district'],
       popupEnabled: false,
       title: 'Districts',
+      labelingInfo: districtLabels,
     });
     districtsRef.current = districts;
     // Loads of a view torn down by unmount (or React StrictMode's dev double mount) reject; that is not a failure.
     let live = true;
 
     const points = LAYERS.filter((l) => l.source.kind === 'service').map((def) => {
-      const id = def.source.kind === 'service' ? def.source.id : 0;
       const layer = new FeatureLayer({
-        url: layerUrl(`${SERVICES.opportunities}/${id}`),
+        url: layerUrl(layerPath(def)),
+        definitionExpression: layerWhere(def, null, whereCtx),
         title: def.title,
-        outFields: popupFor(def).outFields,
+        outFields: [...new Set([...(popupFor(def).outFields ?? []),...(def.nameField ? [def.nameField] : [])])],
         popupTemplate: popupFor(def),
         renderer: pointRenderer(def.sector, mode),
-        featureReduction: clusters(def.sector, mode),
+        featureReduction: clusters(def.sector, mode, true),
+        labelingInfo: nameLabels(def),
       });
       layer.load().catch(() => live && setFailedLayers((f) => (f.includes(def.key) ? f : [...f, def.key])));
       pointLayers.current.set(def.key, layer);
       return layer;
     });
 
-    const map = new ArcGISMap({ basemap: makeBasemap(loadBasemapChoice()), layers: [districts, ...points] });
+    // Shading outside Rwanda: above the district layer, below the points (which stay clickable).
+    const mask = createRwandaMask(DEFAULT_BASEMAP);
+    maskRef.current = mask.layer;
+    // The picked sector, cell or village: tinted, with its outer edge traced in amber; above the mask, under the points.
+    const focus = new GraphicsLayer({ title: 'Picked area', listMode: 'hide' });
+    focusRef.current = focus;
+    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [districts, mask.layer, focus, ...points] });
     const mv = new MapView({
       container: host.current,
       map,
       extent: new Extent(RWANDA_EXTENT),
-      constraints: { minZoom: 7, snapToZoom: false },
+      constraints: { minZoom: 7, snapToZoom: false, rotationEnabled: false, geometry: new Extent(PAN_LIMIT) },
       ui: { components: ['zoom'] },
-      highlightOptions: { color: [37, 99, 235, 1], haloOpacity: 1, fillOpacity: 0.08 },
+      highlightOptions: { color: [250, 178, 25, 1], haloOpacity: 1, fillOpacity: 0.08 },
       popup: { dockEnabled: false, dockOptions: { buttonEnabled: false }, visibleElements: { collapseButton: false } },
     });
     viewRef.current = mv;
-    const stopControls = addMapControls(mv, setBasemapId);
+    const stopControls = addMapControls(mv, (id) => {
+      setBasemapId(id);
+      mask.restyle(id);
+    }, boxRef.current);
+    mv.ui.add(panelHost, 'top-left');
 
-    // A click on a point opens its popup; a click on empty district area selects the district.
+    const pointHit = async (e: { x: number; y: number }) => {
+      const res = await mv.hitTest(e, { include: [...pointLayers.current.values()] });
+      const g = res.results.find((r) => r.type === 'graphic');
+      return g && 'graphic' in g ? g.graphic : null;
+    };
+    const defOf = (layer: unknown) => LAYERS.find((l) => pointLayers.current.get(l.key) === layer);
+
+    // A cluster zooms in; a site opens its popup; empty district area selects the district.
     const click = mv.on('click', async (e) => {
       const hit = await mv.hitTest(e);
       const graphics = hit.results.filter((r) => r.type === 'graphic');
-      const onPoint = graphics.some((r) => 'graphic' in r && r.graphic.layer !== districts);
-      if (onPoint) return;
+      const point = graphics.find((r) => 'graphic' in r && r.graphic.layer !== districts && r.graphic.layer !== mask.layer && r.graphic.layer !== focus && r.graphic.layer !== basketOutlineRef.current);
+      if (point && 'graphic' in point) {
+        if (point.graphic.isAggregate) {
+          e.stopPropagation();
+          mv.goTo({ target: point.graphic.geometry, zoom: mv.zoom + 2 }, { duration: 500 }).catch(() => undefined);
+        }
+        return;
+      }
       e.stopPropagation();
       const d = graphics.find((r) => 'graphic' in r && r.graphic.layer === districts);
       const id = d && 'graphic' in d ? String(d.graphic.attributes?.district_id ?? '') : null;
-      selectRef.current(id && id !== selectedRef.current ? id : null);
+      const current = areaRef.current;
+      // Inside a picked sector, cell or village's own district a click keeps the pick; elsewhere it picks that district.
+      if (id && current && current.code.length > 2 && current.code.startsWith(id)) return;
+      selectRef.current(id && id !== current?.code ? id : null);
     });
+
+    let frame = 0;
+    const move = mv.on('pointer-move', (e) => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(async () => {
+        const g = await pointHit(e).catch(() => null);
+        const def = g ? defOf(g.layer) : undefined;
+        if (host.current) host.current.style.cursor = g ? 'pointer' : '';
+        if (!g || !def) return setHover(null);
+        const name = def.nameField ? String(g.attributes?.[def.nameField] ?? '').trim() : '';
+        setHover({
+          x: e.x,
+          y: e.y,
+          title: g.isAggregate ? def.title : name || def.title,
+          sector: def.sector,
+          count: g.isAggregate ? Number(g.attributes?.cluster_count ?? 0) : null,
+        });
+      });
+    });
+    const leave = mv.on('pointer-leave', () => setHover(null));
 
     return () => {
       live = false;
+      cancelAnimationFrame(frame);
       stopControls();
       click.remove();
+      move.remove();
+      leave.remove();
+      mv.ui.remove?.(panelHost);
       mv.destroy();
       viewRef.current = null;
       pointLayers.current.clear();
       districtsRef.current = null;
+      maskRef.current = null;
+      basketOutlineRef.current = null;
+      focusRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The food basket snapshot arrives separately; add it once.
+  // The food basket sites arrive separately (about 13,000 rows); add them once: their outlines close up,
+  // and a point per site (clusters further out) that carries the popup.
   useEffect(() => {
     const mv = viewRef.current;
     if (!mv || !foodBasket || pointLayers.current.has('food-basket')) return;
     const def = LAYERS.find((l) => l.source.kind === 'foodBasket')!;
+    const outline = new FeatureLayer({
+      url: layerUrl(`${EXTRA_SERVICES.foodBasket}/0`),
+      title: 'Food basket site outlines',
+      outFields: [],
+      popupEnabled: false,
+      minScale: OUTLINE_MIN_SCALE,
+      definitionExpression: basketOutlineWhere(areaRef.current),
+      visible: layerShown(filter, def.key),
+      renderer: new SimpleRenderer({
+        symbol: new SimpleFillSymbol({ color: [...hexRgb(SECTOR_COLORS.agriculture.light), 0.22], outline: { color: [255, 255, 255, 0.9], width: 1.25 } }),
+      }),
+    });
+    outline.load().catch(() => undefined); // the points still show without the outlines
+    basketOutlineRef.current = outline;
     const url = URL.createObjectURL(new Blob([toMapGeoJson(foodBasket)], { type: 'application/geo+json' }));
     const layer = new GeoJSONLayer({
       url,
@@ -164,115 +308,180 @@ export default function EconomyMap({ active, hiddenLayers, selected, onSelect, m
       outFields: ['*'],
       popupTemplate: popupFor(def),
       renderer: pointRenderer(def.sector, mode),
-      featureReduction: clusters(def.sector, mode),
-      definitionExpression: layerWhere(def, selectedRef.current, whereCtx),
-      visible: active.has(def.sector) && !hiddenLayers.has(def.key),
+      featureReduction: clusters(def.sector, mode, clustered),
+      labelingInfo: nameLabels(def),
+      definitionExpression: basketPointWhere(areaRef.current),
+      visible: layerShown(filter, def.key),
     });
     pointLayers.current.set(def.key, layer);
-    mv.map?.add(layer, 1);
+    // Just above the mask, with the other point layers; the outlines under the points.
+    const maskAt = maskRef.current ? mv.map?.layers.indexOf(maskRef.current) ?? 0 : 0;
+    mv.map?.add(outline, maskAt + 1);
+    mv.map?.add(layer, maskAt + 2);
     return () => URL.revokeObjectURL(url);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foodBasket]);
 
-  // Visibility follows the sector chips, per-layer toggles and the view mode.
+  // Visibility follows the filter (panel and category chips).
   useEffect(() => {
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
-      if (layer) layer.visible = view === 'points' && active.has(def.sector) && !hiddenLayers.has(def.key);
+      if (layer) layer.visible = layerShown(filter, def.key);
     }
-  }, [active, hiddenLayers, view, foodBasket]);
+    if (basketOutlineRef.current) basketOutlineRef.current.visible = layerShown(filter, 'food-basket');
+    setHover(null);
+  }, [filter, foodBasket]);
 
-  // District filter on every point layer.
+  // Zoom to what the filter shows (as in School_report): a sector mapped only in Kigali flies to Kigali.
+  // Not on first load, and not while a district is picked (the district frames the view then).
+  const firstFilter = useRef(true);
+  useEffect(() => {
+    if (firstFilter.current) {
+      firstFilter.current = false;
+      return;
+    }
+    const mv = viewRef.current;
+    if (!mv || area) return;
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      const shown = LAYERS.filter((d) => layerShown(filter, d.key)).map((d) => pointLayers.current.get(d.key)).filter((l) => !!l);
+      if (!shown.length) return;
+      const extents = await Promise.all(shown.map((l) => {
+        const q = l.createQuery();
+        q.outSpatialReference = mv.spatialReference;
+        return l.queryExtent(q).then((r) => (r.count ? r.extent : null)).catch(() => null);
+      }));
+      const found = extents.filter((x): x is Extent => !!x);
+      if (cancelled || !found.length) return;
+      const all = found.reduce((a, b) => a.union(b));
+      const target = all.width < 1 && all.height < 1 ? { center: all.center, zoom: 15 } : all.expand(1.2);
+      mv.goTo(target, { duration: 700 }).catch(() => undefined);
+    }, 350);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [filter]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Area filter on every point layer. Layers filtered by location below district level wait for their ids
+  // (until then they show nothing rather than the whole country).
   useEffect(() => {
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
-      if (layer) layer.definitionExpression = layerWhere(def, selected, whereCtx);
+      if (!layer) continue;
+      layer.definitionExpression = def.source.kind === 'foodBasket' ? basketPointWhere(area) : layerWhere(def, area, whereCtx);
     }
-  }, [selected, foodBasket, whereCtx]);
+    if (basketOutlineRef.current) basketOutlineRef.current.definitionExpression = basketOutlineWhere(area);
+  }, [area, foodBasket, whereCtx]);
 
-  // Theme: symbol colours (the basemap is the user's own choice).
+  // Theme and clustering: symbol colours and grouping.
   useEffect(() => {
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
       if (!layer) continue;
       layer.renderer = pointRenderer(def.sector, mode);
-      layer.featureReduction = clusters(def.sector, mode);
+      layer.featureReduction = clusters(def.sector, mode, clustered);
     }
-  }, [mode]);
+  }, [mode, clustered, foodBasket]);
 
-  // District layer: faint outlines in points view, choropleth of counts in density view.
-  const density = useMemo(() => {
-    const values = [...densityCounts.values()];
-    return { breaks: classBreaks(values.length ? values : [0]), max: Math.max(0, ...values), dict: Object.fromEntries(densityCounts) };
-  }, [densityCounts]);
-
+  // District outlines.
   useEffect(() => {
     const d = districtsRef.current;
     if (!d) return;
+    d.labelsVisible = showDistricts;
     // Light outlines over imagery and the dark canvas, slate over the light basemaps.
-    const outline = isDarkBasemap(basemapId) ? { color: [255, 255, 255, 0.75], width: 1 } : { color: [71, 85, 105, 0.6], width: 0.8 };
-    if (view === 'points') {
-      d.renderer = new SimpleRenderer({ symbol: new SimpleFillSymbol({ color: [0, 0, 0, 0], outline }) });
-      return;
-    }
-    const ramp = COLORS[mode].accentScale;
-    const edges = [0, ...density.breaks, density.max + 1];
-    d.renderer = new ClassBreaksRenderer({
-      valueExpression: `var d = Dictionary(${JSON.stringify(JSON.stringify(density.dict))}); var k = $feature.district_id; IIf(HasKey(d, k), d[k], 0)`,
-      classBreakInfos: ramp.map((color, i) => ({
-        minValue: edges[i],
-        maxValue: i === ramp.length - 1 ? density.max + 1 : edges[i + 1],
-        symbol: new SimpleFillSymbol({ color, outline: { color: mode === 'dark' ? [11, 17, 32, 0.9] : [255, 255, 255, 0.95], width: 0.8 } }),
-      })),
-    });
-  }, [view, mode, density, basemapId]);
+    const line = isDarkBasemap(basemapId) ? [255, 255, 255] : [71, 85, 105];
+    const outline = { color: [...line, showDistricts ? 0.75 : 0], width: 1 };
+    d.renderer = new SimpleRenderer({ symbol: new SimpleFillSymbol({ color: [0, 0, 0, 0], outline }) });
+  }, [basemapId, showDistricts]);
 
-  // Highlight and frame the selected district.
+  // Highlight and frame the picked area: a province's or a district's shapes from the district layer;
+  // a sector, cell or village from its village outlines, tinted, with its outer edge traced.
+  const areaCode = area?.code ?? null;
   useEffect(() => {
     const mv = viewRef.current;
     const d = districtsRef.current;
+    const focus = focusRef.current;
     if (!mv || !d) return;
     let handle: { remove(): void } | null = null;
     let cancelled = false;
+    focus?.removeAll();
     (async () => {
       await mv.when();
-      if (!selected) {
+      if (!areaCode) {
         mv.goTo(new Extent(RWANDA_EXTENT), { duration: 600 }).catch(() => undefined);
         return;
       }
-      const q = d.createQuery();
-      q.where = districtWhere(selected);
-      q.returnGeometry = true;
-      const res = await d.queryFeatures(q).catch(() => null);
-      const f = res?.features[0];
-      if (!f || cancelled) return;
-      const lv = (await mv.whenLayerView(d)) as FeatureLayerView;
-      handle = lv.highlight(f);
-      mv.goTo({ target: f.geometry, padding: 30 }, { duration: 600 }).catch(() => undefined);
+      if (areaCode.length <= 2) {
+        const q = d.createQuery();
+        q.where = areaCode.length === 1 ? `district_id LIKE '${areaCode}%'` : districtWhere(areaCode);
+        q.returnGeometry = true;
+        const res = await d.queryFeatures(q).catch(() => null);
+        if (!res?.features.length || cancelled) return;
+        const lv = (await mv.whenLayerView(d)) as FeatureLayerView;
+        if (cancelled) return;
+        handle = lv.highlight(res.features);
+        mv.goTo({ target: res.features.map((f) => f.geometry), padding: 30 }, { duration: 600 }).catch(() => undefined);
+        return;
+      }
+      if (!areaRings?.length || !focus) return;
+      const fill = new Graphic({
+        geometry: new Polygon({ rings: areaRings, spatialReference: { wkid: 4326 } }),
+        symbol: new SimpleFillSymbol({ color: [...FOCUS, 0.16], outline: { color: [...FOCUS, 0.35], width: 0.5 } }),
+      });
+      const edge = new Graphic({
+        geometry: new Polyline({ paths: outerEdges(areaRings), spatialReference: { wkid: 4326 } }),
+        symbol: new SimpleLineSymbol({ color: [...FOCUS, 1], width: 2.75 }),
+      });
+      focus.addMany([fill, edge]);
+      mv.goTo({ target: fill.geometry, padding: 40 }, { duration: 600 }).catch(() => undefined);
     })();
     return () => {
       cancelled = true;
       handle?.remove();
     };
-  }, [selected]);
+  }, [areaCode, areaRings]);
 
   return (
-    <div className="relative h-full min-h-[460px] overflow-hidden rounded-xl border border-line bg-surface">
-      <div ref={host} className="absolute inset-0" />
+    <div ref={boxRef} className="relative h-full min-h-[420px] overflow-hidden sm:min-h-[460px] rounded-xl border border-line bg-surface">
+      <div ref={host} className="absolute inset-0" aria-label="Map of economic opportunities" />
       {failedLayers.length > 0 && (
-        <div className="absolute right-3 top-3 max-w-[260px] rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow-card dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
+        <div className="absolute bottom-3 right-3 max-w-[260px] rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow-card dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
           {failedLayers.length === 1 ? 'One layer' : `${failedLayers.length} layers`} could not be drawn:{' '}
           {failedLayers.map((k) => LAYERS.find((l) => l.key === k)?.title).join(', ')}.
         </div>
       )}
-      {view === 'density' && (
-        <div className="absolute bottom-3 left-3 rounded-lg border border-line bg-card/95 px-3 py-2 text-[11px] text-ink2 shadow-card">
-          <p className="mb-1.5 font-semibold text-ink">Mapped opportunities per district</p>
-          <div className="flex">
-            {COLORS[mode].accentScale.map((c) => <span key={c} className="h-2.5 w-9 first:rounded-l last:rounded-r" style={{ background: c }} />)}
-          </div>
-          <div className="tabular mt-1 flex justify-between text-muted"><span>0</span><span>{compact(density.max)}</span></div>
+
+      {hover && (
+        <div className="pointer-events-none absolute z-30 max-w-[240px] rounded-lg border border-line bg-card px-3 py-2 text-xs shadow-card"
+          style={{ left: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 250), top: hover.y + 14 }}>
+          {hover.count !== null ? (
+            <>
+              <p className="tabular text-sm font-semibold text-ink">{fmt(hover.count)} sites</p>
+              <p className="flex items-center gap-1.5 text-ink2">
+                <span className="h-2 w-2 rounded-full" style={{ background: SECTOR_COLORS[hover.sector][mode] }} />
+                {hover.title}
+              </p>
+              <p className="mt-1 text-muted">Click to zoom in</p>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold text-ink">{hover.title}</p>
+              <p className="flex items-center gap-1.5 text-muted">
+                <span className="h-2 w-2 rounded-full" style={{ background: SECTOR_COLORS[hover.sector][mode] }} />
+                {sectorLabel(hover.sector)}
+              </p>
+              <p className="mt-1 text-muted">Click for details</p>
+            </>
+          )}
         </div>
+      )}
+
+      {createPortal(
+        <EconomyFilterPanel filter={filter} onChange={onFilter} sectorCounts={sectorCounts} layerCounts={layerCounts}
+          shown={shownTotal} total={scopeTotal} scopeLabel={scopeLabel} failed={failedLayers} mode={mode}
+          clustered={clustered} onClustered={setClustered}          showDistricts={showDistricts} onShowDistricts={setShowDistricts} />,
+        panelHost,
       )}
     </div>
   );

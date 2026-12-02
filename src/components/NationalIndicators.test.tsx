@@ -34,7 +34,12 @@ describe('NationalIndicators with a province chosen', () => {
   it('marks figures that have no provincial breakdown as national', () => {
     render(<NationalIndicators province="City of Kigali" mode="light" />);
     expect(within(tile('Youth unemployment · Rwanda')).getByText('21.0%')).toBeInTheDocument();
-    expect(screen.getAllByText('National only').length).toBeGreaterThanOrEqual(6);
+    expect(screen.getAllByText('National only').length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('no longer shows the school progression chart', () => {
+    render(<NationalIndicators province="all" mode="light" />);
+    expect(screen.queryByText('School progression')).toBeNull();
   });
 
   it('shows no badges without a province', () => {

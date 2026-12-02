@@ -1,5 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core';
-import { AGE_GROUPS, type District } from '../data/youth';
+import { AGE_GROUPS, groupCount, groupLabel, type AgeFilter, type District, type SexFilter } from '../data/youth';
 import { compact, fmt, pct } from '../lib/format';
 import type { Mode } from '../theme';
 import { FONT, chartTheme, escapeHtml, tipRow, tipTitle } from './base';
@@ -20,9 +20,16 @@ export const SEX_COLORS = {
 const PROVINCE_COLORS = ['#2563eb', '#f59e0b', '#16a34a', '#7c3aed', '#e11d48', '#0891b2'];
 
 /** All districts ranked by youth population; the selected one stays bright. */
-export function districtRankOption(districts: District[], selected: string | null, mode: Mode): EChartsCoreOption {
+export function districtRankOption(
+  districts: District[], selected: string | null, mode: Mode, age: AgeFilter = 'all', sex: SexFilter = 'all',
+): EChartsCoreOption {
   const t = chartTheme(mode);
-  const sorted = [...districts].sort((a, b) => b.total - a.total);
+  const value = (d: District) => groupCount(d, age, sex);
+  const sorted = [...districts].sort((a, b) => value(b) - value(a));
+  const whole = age === 'all' && sex === 'all';
+  const label = groupLabel(age, sex);
+  // Women and men in their colours, as in the age-by-sex chart; everyone in the page accent.
+  const color = sex === 'all' ? t.c.accent : SEX_COLORS[mode][sex];
   return {
     animationDuration: 300,
     grid: { left: 4, right: 52, top: 4, bottom: 4, containLabel: true },
@@ -32,7 +39,8 @@ export function districtRankOption(districts: District[], selected: string | nul
       axisPointer: t.axisPointer,
       formatter: (ps: { dataIndex: number }[]) => {
         const d = sorted[ps[0].dataIndex];
-        return tipTitle(d.name) + tipRow(t.c.accent, 'Youth (16–30)', fmt(d.total)) +
+        return tipTitle(d.name) + tipRow(color, label, fmt(value(d))) +
+          (whole ? '' : `<div style="color:${t.c.muted}">${pct(value(d), d.total)} of the district's ${fmt(d.total)} youth</div>`) +
           `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(d.province)} · click to filter</div>`;
       },
     },
@@ -40,15 +48,60 @@ export function districtRankOption(districts: District[], selected: string | nul
     yAxis: { type: 'category', inverse: true, data: sorted.map((d) => d.name), ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
     series: [{
       type: 'bar',
-      name: 'Youth',
+      name: label,
       barMaxWidth: 12,
       barCategoryGap: '28%',
       cursor: 'pointer',
       data: sorted.map((d) => ({
-        value: d.total,
-        itemStyle: { color: t.c.accent, borderRadius: [0, 4, 4, 0], opacity: selected === null || d.id === selected ? 1 : 0.45 },
+        value: value(d),
+        itemStyle: { color, borderRadius: [0, 4, 4, 0], opacity: selected === null || d.id === selected ? 1 : 0.45 },
       })),
       label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => compact(p.value) },
+    }],
+  };
+}
+
+/** NEET colours: warm, so the indicator does not read like the blue population scale. */
+export const NEET_COLOR = { light: '#d97706', dark: '#fbbf24' } as const;
+
+/** Districts by youth NEET rate, highest first (Labour Force Survey district table). */
+export function neetRankOption(
+  rows: { id: string; name: string; province: string; neet: number; unemployment: number | null; earnings: number | null }[],
+  selected: string | null,
+  mode: Mode,
+  year: number | null,
+): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const sorted = [...rows].sort((a, b) => b.neet - a.neet);
+  const color = NEET_COLOR[mode];
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 44, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'axis',
+      axisPointer: t.axisPointer,
+      formatter: (ps: { dataIndex: number }[]) => {
+        const d = sorted[ps[0].dataIndex];
+        return tipTitle(d.name) + tipRow(color, 'Youth NEET', `${d.neet.toFixed(1)}%`) +
+          (d.unemployment !== null ? tipRow(t.c.muted, 'Unemployment (16+)', `${d.unemployment.toFixed(1)}%`) : '') +
+          (d.earnings !== null ? tipRow(t.c.muted, 'Median monthly earnings', `${fmt(d.earnings)} RWF`) : '') +
+          `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(d.province)}${year ? ` · LFS ${year}` : ''} · click to filter</div>`;
+      },
+    },
+    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => `${v}%` } },
+    yAxis: { type: 'category', inverse: true, data: sorted.map((d) => d.name), ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
+    series: [{
+      type: 'bar',
+      name: 'NEET',
+      barMaxWidth: 12,
+      barCategoryGap: '28%',
+      cursor: 'pointer',
+      data: sorted.map((d) => ({
+        value: d.neet,
+        itemStyle: { color, borderRadius: [0, 4, 4, 0], opacity: selected === null || d.id === selected ? 1 : 0.45 },
+      })),
+      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => `${p.value.toFixed(1)}%` },
     }],
   };
 }

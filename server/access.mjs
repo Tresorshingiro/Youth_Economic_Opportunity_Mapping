@@ -1,7 +1,7 @@
 /**
  * Backend-for-frontend for Youth Economic Opportunity Mapping.
  *
- * The GeoHub feature services are private. The browser never holds a GeoHub
+ * The portal's feature services are private. The browser never holds a portal
  * token: the user signs in here, this server exchanges the credentials for a
  * token, keeps it in an encrypted HttpOnly cookie, and proxies an allowlist of
  * feature-service paths with the token attached. Everything the browser calls
@@ -11,8 +11,6 @@
  * portal framing machinery (no HTML rewriting, no header stripping for frames).
  */
 import crypto from 'node:crypto';
-import { createReadStream, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
 
 const COOKIE = 'yeom_session';
 const SERVER_PROXY_BASE = '/api/portal/srv';
@@ -22,7 +20,8 @@ const SERVER_PROXY_BASE = '/api/portal/srv';
  * metadata, and queries. Edit operations (applyEdits, deleteFeatures, …) and
  * everything else are a 403.
  */
-const SERVICE = '\\/rest\\/services\\/Hosted\\/(?:youth_district|Youth_Opportunities|population_characteristics|labor_force|economic_activity|education|neet|internet_ict)\\/FeatureServer';
+// Hosted services, plus Education_Facilities (published from a database, so outside Hosted/).
+const SERVICE = '\\/rest\\/services\\/(?:Hosted\\/(?:youth_district|Youth_Opportunities|population_characteristics|labor_force|economic_activity|education|neet|internet_ict|FoodBasketSitesJoined|HealthPosts|HealthCenters|RW_Mining_Register_Admin|Rwanda_Village_to_Province_Administrative_Boundaries|District_Labour_Force_Indicators_2025)|Education_Facilities)\\/FeatureServer';
 const META = new RegExp(`^(?:\\/rest\\/info|${SERVICE}(?:\\/layers|\\/\\d+)?)\\/?$`);
 const QUERY = new RegExp(`^${SERVICE}(?:\\/\\d+)?\\/query\\/?$`);
 
@@ -269,12 +268,12 @@ async function proxy(fetchImpl, req, res, session, route, search) {
   try {
     upstream = await fetchImpl(target, init);
   } catch (err) {
-    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return sendJson(res, 504, { error: 'GeoHub did not respond in time.' });
-    return sendJson(res, 502, { error: `Could not reach GeoHub: ${err.message}` });
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') return sendJson(res, 504, { error: 'The data server did not respond in time.' });
+    return sendJson(res, 502, { error: `Could not reach the data server: ${err.message}` });
   }
 
   if (/text\/html/i.test(upstream.headers.get('content-type') || '')) {
-    return sendJson(res, 502, { error: 'GeoHub returned an unexpected page.' });
+    return sendJson(res, 502, { error: 'The data server returned an unexpected page.' });
   }
 
   res.statusCode = upstream.status;
@@ -288,30 +287,7 @@ async function proxy(fetchImpl, req, res, session, route, search) {
   res.end(buf);
 }
 
-function serveFoodBasket(res, dataDir) {
-  const file = join(resolve(dataDir), 'food-basket.geojson');
-  let size;
-  try {
-    size = statSync(file).size;
-  } catch {
-    return sendJson(res, 404, { error: 'Food basket snapshot has not been generated.' });
-  }
-  res.statusCode = 200;
-  res.setHeader('Content-Type', 'application/geo+json');
-  res.setHeader('Cache-Control', 'private, max-age=3600');
-  res.setHeader('Content-Length', size);
-  return new Promise((done, fail) => {
-    const stream = createReadStream(file);
-    stream.on('data', (c) => res.write(c));
-    stream.on('end', () => {
-      res.end();
-      done();
-    });
-    stream.on('error', fail);
-  });
-}
-
-export function createAccessMiddleware({ fetchImpl = fetch, dataDir = 'server/data' } = {}) {
+export function createAccessMiddleware({ fetchImpl = fetch } = {}) {
   return async function accessMiddleware(req, res, next) {
     const url = new URL(req.url, 'http://local');
     const { pathname } = url;
@@ -321,7 +297,7 @@ export function createAccessMiddleware({ fetchImpl = fetch, dataDir = 'server/da
         const body = await readJsonBody(req).catch(() => ({}));
         const username = String(body.username || '').trim();
         const password = String(body.password || '');
-        if (!username || !password) return sendJson(res, 400, { error: 'Enter your GeoHub username and password.' });
+        if (!username || !password) return sendJson(res, 400, { error: 'Enter your username and password.' });
         const referer = requestOrigin(req);
         try {
           const { token, expiresAt } = await generatePortalToken(fetchImpl, username, password, referer);
@@ -343,11 +319,6 @@ export function createAccessMiddleware({ fetchImpl = fetch, dataDir = 'server/da
       if (pathname === '/api/auth/logout') {
         clearSessionCookie(res, req);
         return sendJson(res, 200, { authenticated: false });
-      }
-
-      if (pathname === '/api/data/food-basket' && req.method === 'GET') {
-        if (!readSession(req)?.token) return sendJson(res, 401, { error: 'Not signed in' });
-        return await serveFoodBasket(res, dataDir);
       }
 
       if (pathname === SERVER_PROXY_BASE || pathname.startsWith(`${SERVER_PROXY_BASE}/`)) {

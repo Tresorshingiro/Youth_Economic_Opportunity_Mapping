@@ -5,6 +5,11 @@ export interface DistrictShape {
   rings: number[][][];
 }
 
+/** Whether a point lies inside the rings (even-odd: holes excluded, separate villages each count once). */
+export function insideRings(x: number, y: number, rings: number[][][]): boolean {
+  return inside(x, y, rings);
+}
+
 function inside(x: number, y: number, rings: number[][][]): boolean {
   let hit = false;
   for (const ring of rings) {

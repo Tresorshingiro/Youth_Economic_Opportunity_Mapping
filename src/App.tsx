@@ -13,7 +13,7 @@ function Shell() {
     <RequireAuth>
       <div className="flex min-h-full flex-col">
         <TopBar />
-        <main className="mx-auto w-full max-w-[1600px] flex-1 px-4 py-5 lg:px-6">
+        <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-4 sm:px-4 sm:py-5 lg:px-6">
           <Suspense fallback={<div className="skeleton h-[70vh] w-full" aria-busy="true" />}>
             <Outlet />
           </Suspense>

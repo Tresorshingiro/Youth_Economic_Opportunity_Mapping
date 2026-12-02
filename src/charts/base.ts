@@ -8,6 +8,8 @@ export function chartTheme(mode: Mode) {
   return {
     c,
     tooltip: {
+      // Kept inside the chart, so on a phone it never runs off the screen.
+      confine: true,
       backgroundColor: c.card,
       borderColor: c.grid,
       borderWidth: 1,

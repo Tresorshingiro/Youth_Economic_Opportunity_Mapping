@@ -1,17 +1,20 @@
 import type { FeatureCollection, Point } from 'geojson';
-import type { DistrictShape } from './pointInPolygon';
+import { insideRings, type DistrictShape } from './pointInPolygon';
+import { EXTRA_SERVICES } from '../config/sectors';
 
 /** Feature services, reached only through this app's own proxy. */
 export const SERVICES = {
   youth: '/api/portal/srv/rest/services/Hosted/youth_district/FeatureServer/5',
   opportunities: '/api/portal/srv/rest/services/Hosted/Youth_Opportunities/FeatureServer',
+  /** District labour force indicators 2025 (a table: NEET, unemployment, participation, earnings). */
+  districtLabour: '/api/portal/srv/rest/services/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/2',
 } as const;
 
 export function layerUrl(path: string): string {
   return new URL(path, location.origin).href;
 }
 
-/** The GeoHub session is gone (token expired, revoked, or never present). */
+/** The portal session is gone (token expired, revoked, or never present). */
 export class AuthExpiredError extends Error {
   constructor(message = 'Your session expired') {
     super(message);
@@ -36,23 +39,32 @@ function expired(): never {
   throw new AuthExpiredError();
 }
 
-/** No single GeoHub call may hold the page longer than this. */
+/** No single data call may hold the page longer than this. */
 const REQUEST_TIMEOUT_MS = 20_000;
 
 /**
  * GET an ArcGIS REST endpoint as JSON. ArcGIS reports most failures as HTTP 200
  * with an `error` body, so the body is inspected as well as the status.
  */
-export async function arcgisJson<T>(url: string, params: Record<string, string>): Promise<T> {
+export async function arcgisJson<T>(url: string, params: Record<string, string>, method: 'GET' | 'POST' = 'GET'): Promise<T> {
   const qs = new URLSearchParams({ ...params, f: 'json' });
-  const res = await fetch(`${url}?${qs}`, { credentials: 'same-origin', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  // POST for long requests (an area's outline as the query geometry); the proxy allows it on query endpoints only.
+  const res = method === 'POST'
+    ? await fetch(url, {
+      method: 'POST',
+      body: qs,
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      credentials: 'same-origin',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    : await fetch(`${url}?${qs}`, { credentials: 'same-origin', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (res.status === 401) expired();
   const body = (await res.json().catch(() => ({}))) as { error?: { code?: number; message?: string } | string };
   if (body && typeof body.error === 'object' && body.error) {
     if (body.error.code === 498 || body.error.code === 499) expired();
-    throw new Error(body.error.message || 'GeoHub request failed');
+    throw new Error(body.error.message || 'Data request failed');
   }
-  if (!res.ok) throw new Error(typeof body.error === 'string' ? body.error : `GeoHub request failed (${res.status})`);
+  if (!res.ok) throw new Error(typeof body.error === 'string' ? body.error : `Data request failed (${res.status})`);
   return body as T;
 }
 
@@ -97,10 +109,10 @@ export async function countByDistrict(layer: string, where = '1=1'): Promise<Map
  * Feature count per district for a layer that stores only the district name
  * (FDA industries). Names are matched case-insensitively; unknown names are dropped.
  */
-export async function countByDistrictName(layer: string, names: Map<string, string>): Promise<Map<string, number>> {
+export async function countByDistrictName(layer: string, names: Map<string, string>, where = '1=1'): Promise<Map<string, number>> {
   const idOf = new Map([...names].map(([id, name]) => [name.trim().toUpperCase(), id]));
   const page = await arcgisJson<QueryResponse>(`${layer}/query`, {
-    where: '1=1',
+    where,
     groupByFieldsForStatistics: 'district',
     outStatistics: JSON.stringify([{ statisticType: 'count', onStatisticField: 'objectid', outStatisticFieldName: 'n' }]),
   });
@@ -130,26 +142,101 @@ export interface FoodBasketProps {
   sector?: string;
   cell?: string;
   village?: string;
+  /** 8-digit village code, when the survey recorded one (filters sites to a sector, cell or village). */
+  village_id?: string;
   area_ha?: number;
   seasons?: string[];
   crops_a?: string[];
   crops_b?: string[];
   crops_c?: string[];
   other_crops?: string;
-  management?: string;
-  irrigation?: string;
-  infra?: string;
-  terraces?: string;
-  post_harvesting?: string;
-  site_location?: string;
+  managed_by?: string;
   surveyed: boolean;
 }
 
-export type FoodBasket = FeatureCollection<Point, FoodBasketProps> & { generatedFrom?: string };
+/** Food basket sites as points; `updated` is the newest edit in the data (YYYY-MM-DD). */
+export type FoodBasket = FeatureCollection<Point, FoodBasketProps> & { updated?: string };
 
-export async function fetchFoodBasket(): Promise<FoodBasket> {
-  const res = await fetch('/api/data/food-basket', { credentials: 'same-origin' });
-  if (res.status === 401) expired();
-  if (!res.ok) throw new Error(`Food basket snapshot unavailable (${res.status})`);
-  return (await res.json()) as FoodBasket;
+/**
+ * The only fields read from FoodBasketSitesJoined. The service also holds contact names, phone
+ * numbers and usernames: they are never requested, so they never reach the browser.
+ */
+export const FOOD_BASKET_FIELDS = [
+  'objectid', 'siteid', 'site_name', 'district_id', 'sector_id', 'village_id', 'sectors', 'cells', 'villages', 'area_ha', 'seasons',
+  'crops_season_a', 'crops_season_b', 'crops_season_c', 'other_crops', 'management_name', 'x_long', 'y_lat', 'last_edited_date',
+];
+/** Rows the data team marked for deletion are left out. */
+export const FOOD_BASKET_WHERE = "todelete IS NULL OR UPPER(todelete) <> 'YES'";
+
+const VILLAGES = `${EXTRA_SERVICES.boundaries}/53`;
+const prefixWhere = (code: string) => {
+  if (!/^\d{1,8}$/.test(code)) throw new Error(`Invalid area code: ${code}`);
+  return `village_id LIKE '${code}%'`;
+};
+
+/** A district's villages with the names of their sector and cell (about 500 rows). */
+export function fetchDistrictVillages(district: string): Promise<Record<string, unknown>[]> {
+  return queryAll(VILLAGES, prefixWhere(district), 'sector,cell,village,village_id');
+}
+
+/** The village outlines (WGS84) that make up an area: a sector, cell or village. */
+export async function fetchAreaRings(code: string): Promise<number[][][]> {
+  const rings: number[][][] = [];
+  let read = 0;
+  for (;;) {
+    const page = await arcgisJson<{ features?: { geometry?: { rings?: number[][][] } }[]; exceededTransferLimit?: boolean }>(
+      `${VILLAGES}/query`,
+      // Full detail, rounded alike: neighbouring villages then share exact vertices, which lets the map trace the outer edge.
+      { where: prefixWhere(code), outFields: 'village_id', returnGeometry: 'true', outSR: '4326', geometryPrecision: '6', resultOffset: String(read) },
+    );
+    const features = page.features ?? [];
+    read += features.length;
+    for (const f of features) rings.push(...(f.geometry?.rings ?? []));
+    if (!page.exceededTransferLimit || !features.length) return rings;
+  }
+}
+
+/** Number of records matching `where`. */
+export async function countWhere(layer: string, where: string): Promise<number> {
+  const r = await arcgisJson<{ count?: number }>(`${layer}/query`, { where, returnCountOnly: 'true' }, where.length > 1500 ? 'POST' : 'GET');
+  return Number(r.count) || 0;
+}
+
+/**
+ * Object ids of the point records inside an area (for layers with no admin codes that deep): the server
+ * returns the points in the area's bounding box, and each is tested against the village outlines here.
+ */
+export async function idsInArea(layer: string, rings: number[][][], where = '1=1'): Promise<number[]> {
+  if (!rings.length) return [];
+  const xs = rings.flat().map((p) => p[0]);
+  const ys = rings.flat().map((p) => p[1]);
+  const ids: number[] = [];
+  let read = 0;
+  for (;;) {
+    const page = await arcgisJson<{ features?: { attributes: Record<string, unknown>; geometry?: { x: number; y: number } }[]; exceededTransferLimit?: boolean }>(
+      `${layer}/query`,
+      {
+        where,
+        geometry: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].join(','),
+        geometryType: 'esriGeometryEnvelope',
+        inSR: '4326',
+        outSR: '4326',
+        spatialRel: 'esriSpatialRelIntersects',
+        outFields: 'objectid',
+        returnGeometry: 'true',
+        resultOffset: String(read),
+      },
+    );
+    const features = page.features ?? [];
+    read += features.length;
+    for (const f of features) {
+      if (f.geometry && insideRings(f.geometry.x, f.geometry.y, rings)) ids.push(Number(f.attributes.objectid));
+    }
+    if (!page.exceededTransferLimit || !features.length) return ids;
+  }
+}
+
+/** Every food basket site row (about 13,000, in pages of 2,000). */
+export function fetchFoodBasketRows(): Promise<Record<string, unknown>[]> {
+  return queryAll(`${EXTRA_SERVICES.foodBasket}/0`, FOOD_BASKET_WHERE, FOOD_BASKET_FIELDS.join(','));
 }

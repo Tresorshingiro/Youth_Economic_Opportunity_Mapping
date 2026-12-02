@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { coverageOption, cropsOption, foodBasketByDistrictOption, industryOption, layerOption, sectorOption, topDistrictsOption } from './economyCharts';
+import { coverageOption, cropsOption, foodBasketByDistrictOption, industryOption, layerOption, sectorOption, districtRankingOption } from './economyCharts';
 import { SECTOR_COLORS } from '../theme';
 import type { SectorId } from '../config/sectors';
 import type { FoodBasketProps } from '../lib/api';
@@ -7,13 +7,13 @@ import type { Feature, Point } from 'geojson';
 
 type Series = { name: string; itemStyle?: { color: string }; data: unknown[] };
 
-describe('topDistrictsOption', () => {
+describe('districtRankingOption', () => {
   const top = [
     { id: '12', name: 'Gasabo', total: 30, bySector: { trade: 10, finance: 20, tourism: 0 } as Record<SectorId, number> },
     { id: '11', name: 'Nyarugenge', total: 5, bySector: { trade: 5, finance: 0, tourism: 0 } as Record<SectorId, number> },
   ];
   it('has one series per active sector, in that sector colour', () => {
-    const o = topDistrictsOption(top, ['trade', 'finance'], null, 'light') as unknown as { series: Series[] };
+    const o = districtRankingOption(top, ['trade', 'finance'], null, 'light') as unknown as { series: Series[] };
     expect(o.series.map((s) => s.name)).toEqual(['Trade & Commerce', 'Financial Services']);
     expect(o.series[0].itemStyle?.color).toBe(SECTOR_COLORS.trade.light);
     expect(o.series[1].itemStyle?.color).toBe(SECTOR_COLORS.finance.light);

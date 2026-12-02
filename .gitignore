@@ -5,3 +5,4 @@ dist/
 !.env.example
 .superpowers/
 .certs/
+docs/

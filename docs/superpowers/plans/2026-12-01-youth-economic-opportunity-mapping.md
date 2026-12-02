@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A signed-in web app for GeoHub staff with two linked map and chart pages: Youth Demographics and Economic Opportunity Mapping. Data is read live from GeoHub, plus a bundled food basket snapshot.
+**Goal:** A signed-in web app for Ministry staff with two linked map and chart pages: Youth Demographics and Economic Opportunity Mapping. Data is read live from the portal, plus a bundled food basket snapshot.
 
-**Architecture:** React + TS SPA (Vite) talking only to its own origin. A Node access server holds the GeoHub token in a signed HttpOnly cookie and proxies an allowlist of feature-service paths. It also serves the bundled food basket GeoJSON to signed-in sessions. Data shaping lives in pure, unit-tested modules (`src/data/*`). Pages compose `@arcgis/core` maps and ECharts charts around a shared district selection kept in the URL.
+**Architecture:** React + TS SPA (Vite) talking only to its own origin. A Node access server holds the portal token in a signed HttpOnly cookie and proxies an allowlist of feature-service paths. It also serves the bundled food basket GeoJSON to signed-in sessions. Data shaping lives in pure, unit-tested modules (`src/data/*`). Pages compose `@arcgis/core` maps and ECharts charts around a shared district selection kept in the URL.
 
 **Tech Stack:** React 18, TypeScript 5, Vite 5, Tailwind 3, `@arcgis/core` 4.31+, ECharts 5 (SVG renderer), `lucide-react`, `react-router-dom` 7, Vitest + Testing Library, Node 20+ (`node:http`, no framework).
 
@@ -12,8 +12,8 @@
 
 ## Global Constraints
 
-- The GeoHub token never reaches the browser: not in JSON bodies, URLs, localStorage or JS-readable cookies.
-- Proxy upstream: `https://gh.space.gov.rw/server`. The only allowed paths are `/rest/info` and `/rest/services/Hosted/(youth_district|Youth_Opportunities)/FeatureServer(/…)`. Everything else returns 403.
+- The portal token never reaches the browser: not in JSON bodies, URLs, localStorage or JS-readable cookies.
+- Proxy upstream: the portal's server (`SERVER_URL`). The only allowed paths are `/rest/info` and `/rest/services/Hosted/(youth_district|Youth_Opportunities)/FeatureServer(/…)`. Everything else returns 403.
 - Popups use field allowlists only, never `outFields: ['*']` in a popup.
 - FDA fields never displayed: `representative`, `contact_email`, `contact_phone`, `tel_no`, `name_of_owner`, `registration_certificate_no`, `position`.
 - Food basket fields never written to the GeoJSON: `contact_name`, `phone`, `respondent_name`, `username`, `creator`, `editor`, `created_user`, `last_edited_user`, all GUIDs and dates.
@@ -67,7 +67,7 @@
 - Port from `Projects/Agriculture-and-Livestock/server/access-server.js`: `generatePortalToken`, `hydrateUser`, cookie sign/unsign, `requestOrigin`, `wantSecureCookie`. Cookie name `yeom_session`. **Drop** body rewriting, frame-header stripping and portal-asset routes. Bodies pass through unchanged, except that `set-cookie`, `strict-transport-security`, `content-encoding`, `content-length` and `transfer-encoding` are not forwarded.
 
 - [ ] **Step 1: Write failing tests** (call the middleware with a fake req/res and stubbed `fetchImpl`):
-  - `login without password → 400 "Enter your GeoHub username and password."`
+  - `login without password → 400 "Enter your username and password."`
   - `login success sets HttpOnly cookie yeom_session and the response body has no "token" key`
   - `proxy without session → 401`
   - `proxy /api/portal/srv/rest/services/Hosted/Other/FeatureServer → 403` (even when signed in)
@@ -78,7 +78,7 @@
 - [ ] **Step 3:** Implement `server/access.mjs`. Allowlist regex: `^/rest/info$|^/rest/services/Hosted/(youth_district|Youth_Opportunities)/FeatureServer(/.*)?$`. Implement `server/index.mjs`: `node:http` on `PORT||4180`, serves `dist/` with an SPA fallback, mounts the middleware first. Add `"start": "node server/index.mjs"`. Add the dev plugin to `vite.config.ts`.
 - [ ] **Step 4:** Tests → PASS.
 - [ ] **Step 5:** Manual check: `npm run dev`, then `curl -X POST localhost:5173/api/auth/login` with real credentials. Then `curl -b cookie localhost:5173/api/portal/srv/rest/services/Hosted/youth_district/FeatureServer/5?f=json` → returns the layer JSON with `"name":"youth_district_population"`.
-- [ ] **Step 6:** Commit `feat: access server with allowlisted GeoHub proxy`.
+- [ ] **Step 6:** Commit `feat: access server with allowlisted portal proxy`.
 
 ### Task 3: Food basket conversion script
 
@@ -123,7 +123,7 @@
   - `AuthProvider`, `useAuth(): {status:'loading'|'in'|'out', user, login(u,p), logout()}`, `RequireAuth` (redirects to `/login?next=`). A global `AuthExpiredError` handler calls `logout()` and navigates with `?expired=1`.
   - `arcgis.ts`: `esriConfig.assetsPath = 'https://js.arcgis.com/4.31/@arcgis/core/assets'`. No API key. No IdentityManager registration (the proxy supplies the token).
 - [ ] **Step 1: Write failing tests:** `arcgisJson` with a 200 body `{error:{code:498}}` → rejects `AuthExpiredError`. With 401 → `AuthExpiredError`. With `{error:{code:400,message:'Invalid query'}}` → `Error('Invalid query')`. `countByDistrict` parses `{features:[{attributes:{district_id:'12',n:5}},{attributes:{district_id:null,n:2}}]}` → `Map{'12'→5}`. `queryAll` follows two pages. LoginPage: shows the server's `error` text on 401, and shows "Your session expired" when `?expired=1`.
-- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. Login page: centred card, coat of arms, both header lines, cobalt primary button, a note that credentials go only to GeoHub. **Step 4:** PASS.
+- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement. Login page: centred card, coat of arms, both header lines, cobalt primary button, a note that credentials go only to the portal. **Step 4:** PASS.
 - [ ] **Step 5:** Commit `feat: client data access, auth context, sign-in page`.
 
 ### Task 5: Youth data model
@@ -220,5 +220,5 @@
 
 - [ ] **Step 1:** `npm run build` → succeeds. `npm test` → all pass.
 - [ ] **Step 2:** `SESSION_SECRET=... NODE_ENV=production npm start` (PowerShell: `$env:SESSION_SECRET='...'; $env:NODE_ENV='production'; npm start`). Open `http://localhost:4180`, sign in, and both pages work. Then check that no request URL or response body in DevTools contains the token: search Network for the first 12 characters of the token and expect 0 results.
-- [ ] **Step 3:** README: what it is, env vars (`PORTAL_URL`, `SERVER_URL`, `SESSION_SECRET`, `PORT`), dev and production commands, how to regenerate the food basket snapshot, how to add a new GeoHub layer (one `LayerDef` entry), and the spec §12 data issues to report.
+- [ ] **Step 3:** README: what it is, env vars (`PORTAL_URL`, `SERVER_URL`, `SESSION_SECRET`, `PORT`), dev and production commands, how to regenerate the food basket snapshot, how to add a new layer (one `LayerDef` entry), and the spec §12 data issues to report.
 - [ ] **Step 4:** Commit `docs: README and production run`.

@@ -21,21 +21,32 @@ vi.mock('../lib/api', async (orig) => {
       { objectid: 3, longitude: 1.2, latitude: 0.2 },
       { objectid: 4, longitude: 9, latitude: 9 },
     ]),
-    // The 4 MB snapshot is still downloading.
-    fetchFoodBasket: vi.fn(() => new Promise(() => undefined)),
+    // The ~13,000 food basket rows are still downloading.
+    fetchFoodBasketRows: vi.fn(() => new Promise(() => undefined)),
   };
 });
 
 import { useLayerStats } from './useLayerStats';
 
 describe('useLayerStats', () => {
-  it('finishes loading the GeoHub counts without waiting for the food basket download (review #3)', async () => {
+  it('finishes loading the service layer counts without waiting for the food basket download (review #3)', async () => {
     const { result } = renderHook(() => useLayerStats());
     await waitFor(() => expect(result.current.loading).toBe(false));
-    expect(result.current.stats.filter((s) => s.key !== 'food-basket')).toHaveLength(16);
+    expect(result.current.stats.filter((s) => s.key !== 'food-basket')).toHaveLength(21);
     expect(result.current.stats.find((s) => s.key === 'restaurants')?.status).toBe('failed');
     expect(result.current.stats.find((s) => s.key === 'banks')?.byDistrict.get('12')).toBe(3);
     expect(result.current.foodBasket).toBeNull();
+  });
+
+  it('counts the health layers and the mining register, leaving out closed and illegal mines', async () => {
+    const api = await import('../lib/api');
+    const { result } = renderHook(() => useLayerStats());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.stats.find((s) => s.key === 'health-centres')?.byDistrict.get('12')).toBe(3);
+    expect(result.current.stats.find((s) => s.key === 'health-posts')?.status).toBe('ok');
+    expect(result.current.stats.find((s) => s.key === 'mining-sites')?.byDistrict.get('12')).toBe(92);
+    const miningCall = vi.mocked(api.countByDistrictName).mock.calls.find(([url]) => url.includes('RW_Mining_Register_Admin'));
+    expect(miningCall?.[2]).toMatch(/kind = 'RMB mine site'.*NOT IN \('Closed', 'Abandoned'\)/);
   });
 
   it('counts FDA industries by district name and garages by location', async () => {
