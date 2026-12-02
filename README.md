@@ -43,6 +43,22 @@ npm start          # production server on PORT (default 4180), serves dist/ + th
 
 Behind HTTPS in production, the session cookie is marked `Secure` automatically.
 
+### Deploy on Vercel
+
+`vercel.json` and `api/[...path].mjs` are set up for it: Vercel builds the app into `dist/` and serves it, and the
+function in `api/` runs the same access code as `npm start` (sign-in, session, the allowlisted proxy). Sessions live
+in the encrypted cookie, so any function instance can answer any request.
+
+1. Import the repository in Vercel. The settings come from `vercel.json`, so leave them as they are.
+2. Under **Settings → Environment Variables**, add `SESSION_SECRET` (a new random value, `openssl rand -base64 32`),
+   `PORTAL_URL` and `SERVER_URL`. Leave out `PORT`. Without `SESSION_SECRET`, every `/api` call answers
+   "The server is not configured".
+3. Deploy, then sign in once. If sign-in fails with "fetch failed" or a timeout, Vercel cannot reach
+   `gh.space.gov.rw`: the portal's network has to allow it, or the app has to run inside that network with `npm start`.
+
+The function runs in Cape Town (`cpt1`), the region closest to the portal. Keep only functions in `api/`:
+Vercel turns every file there into one, so tests for it live in `server/vercelApi.test.mjs`.
+
 ## Add a new layer
 
 Add one entry to `LAYERS` in `src/config/sectors.ts`: the layer id, its sector, the name field, and the **allowlisted** popup fields. Never add contact or owner fields: `src/config/sectors.test.ts` fails the build if a known personal field appears in a popup. If the layer belongs to a pending sector, remove that sector from `PENDING_SECTORS`. A layer outside `Youth_Opportunities` names its service (`svc(id, EXTRA_SERVICES.x)`), and that service must be added to the proxy allowlist in `server/access.mjs`. Records that are not opportunities can be left out everywhere with `baseWhere` (the mining register leaves out known illegal, closed and abandoned sites this way).
