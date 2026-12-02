@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react';
 import * as echarts from 'echarts/core';
-import { BarChart, PieChart } from 'echarts/charts';
-import { DatasetComponent, GridComponent, LegendComponent, TitleComponent, TooltipComponent } from 'echarts/components';
+import { BarChart, HeatmapChart, PieChart, ScatterChart } from 'echarts/charts';
+import { DatasetComponent, GridComponent, LegendComponent, MarkLineComponent, TitleComponent, TooltipComponent, VisualMapComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import type { EChartsCoreOption } from 'echarts/core';
 
-echarts.use([BarChart, PieChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, DatasetComponent, SVGRenderer]);
+echarts.use([BarChart, PieChart, ScatterChart, HeatmapChart, VisualMapComponent, MarkLineComponent, GridComponent, LegendComponent, TitleComponent, TooltipComponent, DatasetComponent, SVGRenderer]);
 
 interface Props {
   option: EChartsCoreOption;

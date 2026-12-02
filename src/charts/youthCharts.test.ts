@@ -128,3 +128,24 @@ describe('neetRankOption', () => {
     expect(o.series[0].data.map((d) => d.itemStyle.opacity)).toEqual([0.45, 1]);
   });
 });
+
+describe('neetRankOption by sex', () => {
+  const rows = [
+    { id: 'a', name: 'A', province: 'P', neet: 30, unemployment: null, earnings: null, bySex: { female: 100, male: 90 } },
+    { id: 'b', name: 'B', province: 'P', neet: 20, unemployment: null, earnings: null, bySex: { female: 300, male: 250 } },
+  ];
+  type O = { yAxis: { data: string[] }; series: { name: string; data: { value: number }[] }[] };
+
+  it('ranks by rate with both sexes', () => {
+    const o = neetRankOption(rows, null, 'light', 2025) as unknown as O;
+    expect(o.yAxis.data).toEqual(['A', 'B']);
+    expect(o.series[0].data.map((d) => d.value)).toEqual([30, 20]);
+  });
+
+  it('ranks by the number of NEET young women when Female is picked', () => {
+    const o = neetRankOption(rows, null, 'light', 2025, 'female') as unknown as O;
+    expect(o.yAxis.data).toEqual(['B', 'A']);
+    expect(o.series[0].data.map((d) => d.value)).toEqual([300, 100]);
+    expect(o.series[0].name).toBe('NEET young women');
+  });
+});

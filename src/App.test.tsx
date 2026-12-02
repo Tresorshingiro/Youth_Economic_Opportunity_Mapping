@@ -60,12 +60,12 @@ describe('App shell', () => {
     expect(screen.getByText('Jane Doe')).toBeInTheDocument();
   });
 
-  it('keeps the selected district when switching tabs', async () => {
+  it('leaves the other page unfiltered when switching tabs', async () => {
     session(true);
     renderAt('/youth?district=12');
     await userEvent.click(await screen.findByRole('link', { name: 'Economic Opportunity' }));
     expect(await screen.findByText('Economy page body')).toBeInTheDocument();
-    expect(screen.getByTestId('location')).toHaveTextContent('/economy?district=12');
+    expect(screen.getByTestId('location')).toHaveTextContent(/^\/economy$/);
   });
 
   it('redirects the root to the youth page', async () => {

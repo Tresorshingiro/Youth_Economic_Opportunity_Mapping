@@ -37,7 +37,7 @@ describe('LAYERS', () => {
   });
 
   it('adds health centres and posts under Health, and the mining register as its own Mining category', () => {
-    expect(LAYERS.filter((l) => l.sector === 'health').map((l) => l.key)).toEqual(['health-centres', 'health-posts']);
+    expect(LAYERS.filter((l) => l.sector === 'health').map((l) => l.key)).toEqual(['health-centres', 'health-posts', 'hospitals', 'clinics']);
     const mining = LAYERS.find((l) => l.key === 'mining-sites')!;
     expect(mining.sector).toBe('mining');
     expect(layerPath(mining)).toBe('/api/portal/srv/rest/services/Hosted/RW_Mining_Register_Admin/FeatureServer/1');

@@ -3,7 +3,6 @@ import { AGE_GROUPS, groupCount, groupLabel, type AgeFilter, type District, type
 import { compact, fmt, pct } from '../lib/format';
 import type { Mode } from '../theme';
 import { FONT, chartTheme, escapeHtml, tipRow, tipTitle } from './base';
-import { shortProvince } from '../data/stats';
 
 /** Ordinal cobalt steps for the three age groups (youngest lightest). */
 export const AGE_COLORS = {
@@ -16,6 +15,12 @@ export const SEX_COLORS = {
   light: { male: '#2563eb', female: '#f59e0b' },
   dark: { male: '#60a5fa', female: '#fbbf24' },
 } as const;
+
+/** "Kigali", "Eastern" …: province names short enough for legends (and the source's "Estern" typo fixed). */
+export function shortProvince(name: string): string {
+  const s = String(name ?? '').trim().replace(/^Estern\b/, 'Eastern').replace(/\s*Province$/i, '');
+  return /kigali/i.test(s) ? 'Kigali' : s;
+}
 
 const PROVINCE_COLORS = ['#2563eb', '#f59e0b', '#16a34a', '#7c3aed', '#e11d48', '#0891b2'];
 
@@ -64,16 +69,29 @@ export function districtRankOption(
 /** NEET colours: warm, so the indicator does not read like the blue population scale. */
 export const NEET_COLOR = { light: '#d97706', dark: '#fbbf24' } as const;
 
-/** Districts by youth NEET rate, highest first (Labour Force Survey district table). */
-export function neetRankOption(
-  rows: { id: string; name: string; province: string; neet: number; unemployment: number | null; earnings: number | null }[],
-  selected: string | null,
-  mode: Mode,
-  year: number | null,
-): EChartsCoreOption {
+export interface NeetRow {
+  id: string;
+  name: string;
+  province: string;
+  neet: number;
+  unemployment: number | null;
+  earnings: number | null;
+  /** NEET youth by sex (interim figures from the youth layer), or null. */
+  bySex?: { female: number; male: number } | null;
+}
+
+/**
+ * Districts by youth NEET rate, highest first (Labour Force Survey district table); with a sex picked,
+ * by the number of NEET young women or men instead.
+ */
+export function neetRankOption(rows: NeetRow[], selected: string | null, mode: Mode, year: number | null, sex: SexFilter = 'all'): EChartsCoreOption {
   const t = chartTheme(mode);
-  const sorted = [...rows].sort((a, b) => b.neet - a.neet);
-  const color = NEET_COLOR[mode];
+  const counts = sex !== 'all';
+  const value = (d: NeetRow) => (counts ? d.bySex?.[sex as 'female' | 'male'] ?? 0 : d.neet);
+  const sorted = [...rows].filter((d) => !counts || d.bySex).sort((a, b) => value(b) - value(a));
+  const color = counts ? SEX_COLORS[mode][sex as 'female' | 'male'] : NEET_COLOR[mode];
+  const who = sex === 'female' ? 'NEET young women' : 'NEET young men';
+  const show = (v: number) => (counts ? compact(v) : `${v.toFixed(1)}%`);
   return {
     animationDuration: 300,
     grid: { left: 4, right: 44, top: 4, bottom: 4, containLabel: true },
@@ -83,25 +101,28 @@ export function neetRankOption(
       axisPointer: t.axisPointer,
       formatter: (ps: { dataIndex: number }[]) => {
         const d = sorted[ps[0].dataIndex];
-        return tipTitle(d.name) + tipRow(color, 'Youth NEET', `${d.neet.toFixed(1)}%`) +
+        return tipTitle(d.name) + tipRow(NEET_COLOR[mode], 'Youth NEET', `${d.neet.toFixed(1)}%`) +
+          (d.bySex
+            ? tipRow(SEX_COLORS[mode].female, 'NEET young women', fmt(d.bySex.female)) + tipRow(SEX_COLORS[mode].male, 'NEET young men', fmt(d.bySex.male))
+            : '') +
           (d.unemployment !== null ? tipRow(t.c.muted, 'Unemployment (16+)', `${d.unemployment.toFixed(1)}%`) : '') +
           (d.earnings !== null ? tipRow(t.c.muted, 'Median monthly earnings', `${fmt(d.earnings)} RWF`) : '') +
           `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(d.province)}${year ? ` · LFS ${year}` : ''} · click to filter</div>`;
       },
     },
-    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => `${v}%` } },
+    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => (counts ? compact(v) : `${v}%`) } },
     yAxis: { type: 'category', inverse: true, data: sorted.map((d) => d.name), ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
     series: [{
       type: 'bar',
-      name: 'NEET',
+      name: counts ? who : 'NEET',
       barMaxWidth: 12,
       barCategoryGap: '28%',
       cursor: 'pointer',
       data: sorted.map((d) => ({
-        value: d.neet,
+        value: value(d),
         itemStyle: { color, borderRadius: [0, 4, 4, 0], opacity: selected === null || d.id === selected ? 1 : 0.45 },
       })),
-      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => `${p.value.toFixed(1)}%` },
+      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => show(p.value) },
     }],
   };
 }

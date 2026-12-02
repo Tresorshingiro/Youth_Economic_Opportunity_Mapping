@@ -1,5 +1,6 @@
 import type { FeatureCollection, Point } from 'geojson';
 import { insideRings, type DistrictShape } from './pointInPolygon';
+import { districtCentre } from '../data/flagships';
 import { EXTRA_SERVICES } from '../config/sectors';
 
 /** Feature services, reached only through this app's own proxy. */
@@ -124,6 +125,22 @@ export async function countByDistrictName(layer: string, names: Map<string, stri
   return out;
 }
 
+/** Records per value of one field (blank values together as "Not recorded"), most first. */
+export async function countByField(layer: string, field: string, where = '1=1'): Promise<{ value: string; count: number }[]> {
+  if (!/^\w+$/.test(field)) throw new Error(`Invalid field: ${field}`);
+  const page = await arcgisJson<QueryResponse>(`${layer}/query`, {
+    where,
+    groupByFieldsForStatistics: field,
+    outStatistics: JSON.stringify([{ statisticType: 'count', onStatisticField: 'objectid', outStatisticFieldName: 'n' }]),
+  }, where.length > 1500 ? 'POST' : 'GET');
+  const out = new Map<string, number>();
+  for (const f of page.features ?? []) {
+    const value = String(f.attributes[field] ?? '').trim() || 'Not recorded';
+    out.set(value, (out.get(value) ?? 0) + (Number(f.attributes.n) || 0));
+  }
+  return [...out].map(([value, count]) => ({ value, count })).sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+}
+
 /** Simplified district outlines (WGS84) with their ids and names, for placing points that carry no district. */
 export async function fetchDistrictShapes(): Promise<DistrictShape[]> {
   const page = await arcgisJson<{ features?: { attributes: Record<string, unknown>; geometry?: { rings?: number[][][] } }[] }>(
@@ -196,6 +213,41 @@ export async function fetchAreaRings(code: string): Promise<number[][][]> {
   }
 }
 
+/**
+ * An administrative sector, found by its district code and name: its 4-digit code and the middle of its
+ * extent (WGS84). Null when no village carries that sector name in the district.
+ */
+export async function fetchSectorCentre(districtId: string, sector: string): Promise<{ code: string; at: [number, number] } | null> {
+  if (!/^\d{2}$/.test(districtId) || !/^[\p{L} '-]+$/u.test(sector.trim())) return null;
+  const where = `village_id LIKE '${districtId}%' AND UPPER(sector) = '${sector.trim().toUpperCase().replace(/'/g, "''")}'`;
+  const [first, ext] = await Promise.all([
+    arcgisJson<{ features?: { attributes: Record<string, unknown> }[] }>(`${VILLAGES}/query`, { where, outFields: 'village_id', returnGeometry: 'false', resultRecordCount: '1' }),
+    arcgisJson<{ extent?: { xmin: number; ymin: number; xmax: number; ymax: number } }>(`${VILLAGES}/query`, { where, returnExtentOnly: 'true', outSR: '4326' }),
+  ]);
+  const code = String(first.features?.[0]?.attributes.village_id ?? '').slice(0, 4);
+  const e = ext.extent;
+  if (!/^\d{4}$/.test(code) || !e || !Number.isFinite(e.xmin)) return null;
+  return { code, at: [(e.xmin + e.xmax) / 2, (e.ymin + e.ymax) / 2] };
+}
+
+/** Object id and position (WGS84, from the geometry) of every point record matching `where`, following paging. */
+export async function fetchPointGeometries(layer: string, where = '1=1'): Promise<{ objectid: number; lon: number; lat: number }[]> {
+  const out: { objectid: number; lon: number; lat: number }[] = [];
+  let read = 0;
+  for (;;) {
+    const page = await arcgisJson<{ features?: { attributes: Record<string, unknown>; geometry?: { x: number; y: number } }[]; exceededTransferLimit?: boolean }>(
+      `${layer}/query`,
+      { where, outFields: 'objectid', returnGeometry: 'true', outSR: '4326', resultOffset: String(read) },
+    );
+    const features = page.features ?? [];
+    read += features.length;
+    for (const f of features) {
+      if (f.geometry && Number.isFinite(f.geometry.x) && Number.isFinite(f.geometry.y)) out.push({ objectid: Number(f.attributes.objectid), lon: f.geometry.x, lat: f.geometry.y });
+    }
+    if (!page.exceededTransferLimit || !features.length) return out;
+  }
+}
+
 /** Number of records matching `where`. */
 export async function countWhere(layer: string, where: string): Promise<number> {
   const r = await arcgisJson<{ count?: number }>(`${layer}/query`, { where, returnCountOnly: 'true' }, where.length > 1500 ? 'POST' : 'GET');
@@ -203,7 +255,7 @@ export async function countWhere(layer: string, where: string): Promise<number> 
 }
 
 /**
- * Object ids of the point records inside an area (for layers with no admin codes that deep): the server
+ * Object ids of the point (or outline) records inside an area (for layers with no admin codes that deep): the server
  * returns the points in the area's bounding box, and each is tested against the village outlines here.
  */
 export async function idsInArea(layer: string, rings: number[][][], where = '1=1'): Promise<number[]> {
@@ -213,7 +265,7 @@ export async function idsInArea(layer: string, rings: number[][][], where = '1=1
   const ids: number[] = [];
   let read = 0;
   for (;;) {
-    const page = await arcgisJson<{ features?: { attributes: Record<string, unknown>; geometry?: { x: number; y: number } }[]; exceededTransferLimit?: boolean }>(
+    const page = await arcgisJson<{ features?: { attributes: Record<string, unknown>; geometry?: { x?: number; y?: number; rings?: number[][][] } }[]; exceededTransferLimit?: boolean }>(
       `${layer}/query`,
       {
         where,
@@ -230,7 +282,9 @@ export async function idsInArea(layer: string, rings: number[][][], where = '1=1
     const features = page.features ?? [];
     read += features.length;
     for (const f of features) {
-      if (f.geometry && insideRings(f.geometry.x, f.geometry.y, rings)) ids.push(Number(f.attributes.objectid));
+      // A point, or a spot inside an outline (industrial parks): the area holds the record if it holds that spot.
+      const at = f.geometry?.rings ? districtCentre(f.geometry.rings) : f.geometry && Number.isFinite(f.geometry.x) ? [f.geometry.x!, f.geometry.y!] : null;
+      if (at && insideRings(at[0], at[1], rings)) ids.push(Number(f.attributes.objectid));
     }
     if (!page.exceededTransferLimit || !features.length) return ids;
   }

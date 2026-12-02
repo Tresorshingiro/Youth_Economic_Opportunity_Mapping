@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { Loader2, Lock } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { safeNext, useAuth } from '../auth';
 import { ThemeToggle } from '../theme';
 import coat from '../assets/coat-of-arms.png';
@@ -70,11 +70,6 @@ export default function LoginPage() {
             {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
-
-          <p className="mt-5 flex items-start gap-2 text-xs leading-relaxed text-muted">
-            <Lock size={13} className="mt-0.5 shrink-0" aria-hidden />
-            Your password goes only to the portal. This app keeps the resulting session on its server and never stores your password.
-          </p>
         </form>
       </main>
     </div>

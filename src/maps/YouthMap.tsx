@@ -15,7 +15,7 @@ import { equalIntervals, groupCount, groupLabel, spreadRamp, type AgeFilter, typ
 import type { DistrictLabour } from '../data/labour';
 import { NEET_COLOR } from '../charts/youthCharts';
 import { compact, fmt, pct } from '../lib/format';
-import { COLORS, type Mode } from '../theme';
+import type { Mode } from '../theme';
 import { DEFAULT_BASEMAP, PAN_LIMIT, RWANDA_EXTENT, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
 import { createRwandaMask } from './rwandaMask';
@@ -41,11 +41,34 @@ export type YouthMetric = 'youth' | 'neet';
 
 const NO_LABOUR = new Map<string, DistrictLabour>();
 
-/** Light to dark amber: NEET is a problem indicator, kept apart from the blue population scale. */
+/**
+ * Light to dark amber: NEET is a problem indicator, kept apart from the blue population scale. Even the
+ * lightest class is clearly tinted: over imagery a near-white class reads as "no data".
+ */
 const NEET_RAMP = {
-  light: ['#fef3c7', '#fde68a', '#fbbf24', '#f59e0b', '#b45309'],
-  dark: ['#451a03', '#78350f', '#b45309', '#f59e0b', '#fcd34d'],
+  light: ['#fde68a', '#fbbf24', '#f59e0b', '#d97706', '#92400e'],
+  dark: ['#78350f', '#b45309', '#d97706', '#f59e0b', '#fcd34d'],
 } as const;
+
+/** Population classes, light to dark blue; the lightest is a real blue, not the grey of "no data". */
+const YOUTH_RAMP = {
+  light: ['#bfdbfe', '#93c5fd', '#60a5fa', '#2563eb', '#1e3a8a'],
+  dark: ['#1e3a8a', '#1d4ed8', '#3b82f6', '#60a5fa', '#bfdbfe'],
+} as const;
+
+/** District name, and the value it is shaded by, on each district. */
+function districtLabels(values: Map<string, number>, isRate: boolean) {
+  const dict = JSON.stringify(JSON.stringify(Object.fromEntries(values)));
+  const shown = isRate ? "Text(v, '0.0') + '%'" : "Text(v, '#,###')";
+  return [{
+    labelExpressionInfo: {
+      expression: `var d = Dictionary(${dict}); var k = $feature.district_id; ` +
+        `var name = Upper($feature.district); if (!HasKey(d, k)) { return name; } var v = d[k]; return name + TextFormatting.NewLine + ${shown};`,
+    },
+    deconflictionStrategy: 'static' as const,
+    symbol: { type: 'text' as const, color: '#ffffff', haloColor: [0, 0, 0, 0.75], haloSize: 1.25, font: { family: 'Noto Sans', size: 8.5, weight: 'bold' as const } },
+  }];
+}
 
 /**
  * District shading from a value per district id, in equal-interval classes (every colour covers the same
@@ -98,19 +121,21 @@ export default function YouthMap({
 
   const byId = useMemo(() => new Map(districts.map((d) => [d.id, d])), [districts]);
   const showNeet = metric === 'neet' && [...labour.values()].some((l) => l.neet !== null);
+  const neetCounts = showNeet && sex !== 'all';
   // Classes span the districts on show (the province picked), so its differences stay visible.
   const shown = useMemo(() => (province === 'all' ? districts : districts.filter((d) => d.province === province)), [districts, province]);
   const values = useMemo(() => {
     if (showNeet) {
       return new Map(shown.flatMap((d) => {
-        const v = labour.get(d.id)?.neet;
+        // With a sex picked: how many NEET young women (or men) live there; otherwise the NEET rate.
+        const v = neetCounts ? d.neet?.[sex as 'female' | 'male'] : labour.get(d.id)?.neet;
         return v === null || v === undefined ? [] : [[d.id, v] as [string, number]];
       }));
     }
     return new Map(shown.map((d) => [d.id, groupCount(d, age, sex)]));
-  }, [showNeet, shown, labour, age, sex]);
+  }, [showNeet, neetCounts, shown, labour, age, sex]);
   const { renderer, edges, colors } = useMemo(
-    () => classRenderer(values, showNeet ? NEET_RAMP[mode] : COLORS[mode].accentScale, mode),
+    () => classRenderer(values, showNeet ? NEET_RAMP[mode] : YOUTH_RAMP[mode], mode),
     [values, showNeet, mode],
   );
   const group = groupLabel(age, sex);
@@ -177,9 +202,14 @@ export default function YouthMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const isRate = showNeet && !neetCounts;
+  // Colours and labels change together: both come from the same values.
   useEffect(() => {
-    if (layerRef.current) layerRef.current.renderer = renderer;
-  }, [renderer]);
+    const layer = layerRef.current;
+    if (!layer) return;
+    layer.renderer = renderer;
+    layer.labelingInfo = districtLabels(values, isRate) as unknown as typeof layer.labelingInfo;
+  }, [renderer, values, isRate]);
 
   // A picked district keeps its colour; the rest of the province fades to grey, so the map shows the pick.
   useEffect(() => {
@@ -236,7 +266,8 @@ export default function YouthMap({
 
   const selectedDistrict = selected ? byId.get(selected) : undefined;
   const selectedRaw = selected ? values.get(selected) : undefined;
-  const selectedValue = selectedRaw === undefined ? 'no data' : showNeet ? `${selectedRaw.toFixed(1)}%` : fmt(selectedRaw);
+  const selectedValue = selectedRaw === undefined ? 'no data' : isRate ? `${selectedRaw.toFixed(1)}%` : fmt(selectedRaw);
+  const neetWho = sex === 'female' ? 'NEET young women' : 'NEET young men';
   const hovered = hover ? byId.get(hover.id) : undefined;
   const hoveredLabour = hover ? labour.get(hover.id) : undefined;
 
@@ -271,6 +302,12 @@ export default function YouthMap({
               {hoveredLabour.neet !== null && (
                 <p className="flex justify-between gap-4"><span>Youth NEET</span><b style={{ color: NEET_COLOR[mode] }}>{hoveredLabour.neet.toFixed(1)}%</b></p>
               )}
+              {hovered.neet && (
+                <>
+                  <p className="flex justify-between gap-4"><span>NEET young women</span><b className="text-ink">{fmt(hovered.neet.female)}</b></p>
+                  <p className="flex justify-between gap-4"><span>NEET young men</span><b className="text-ink">{fmt(hovered.neet.male)}</b></p>
+                </>
+              )}
               {hoveredLabour.unemployment !== null && (
                 <p className="flex justify-between gap-4"><span>Unemployment (16+)</span><b className="text-ink">{hoveredLabour.unemployment.toFixed(1)}%</b></p>
               )}
@@ -284,11 +321,11 @@ export default function YouthMap({
       )}
 
       <MapLegend
-        title={showNeet ? 'Youth NEET rate per district' : `${group} per district`}
-        items={rampItems(colors, edges, showNeet ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : compact)}
+        title={neetCounts ? `${neetWho} per district` : showNeet ? 'Youth NEET rate per district' : `${group} per district`}
+        items={rampItems(colors, edges, isRate ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : compact)}
         note={[
           selectedDistrict ? `${selectedDistrict.name}: ${selectedValue}` : '',
-          `Equal steps of ${showNeet ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : compact(edges[1] - edges[0])}`,
+          `Equal steps of ${isRate ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : compact(edges[1] - edges[0])}`,
           province === 'all' ? '' : `${province} only`,
         ].filter(Boolean).join(' · ')}
       />

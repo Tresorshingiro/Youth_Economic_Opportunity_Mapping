@@ -123,6 +123,7 @@ vi.mock('@arcgis/core/layers/support/FeatureEffect', () => ({ default: fake.Plai
 vi.mock('@arcgis/core/layers/support/FeatureFilter', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/symbols/SimpleMarkerSymbol', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/symbols/SimpleFillSymbol', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/symbols/CIMSymbol', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/PopupTemplate', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/geometry/Extent', () => ({ default: fake.Plain }));
 vi.mock('@arcgis/core/widgets/Home', () => ({ default: fake.tagged('Home') }));
@@ -180,6 +181,25 @@ describe('EconomyMap district filter', () => {
     expect(byTitle('Bank branches').definitionExpression).toBe("district_id = '12'");
     expect(byTitle('Food & beverage industries (FDA)').definitionExpression).toBe("UPPER(district) = 'GASABO'");
     expect(byTitle('Garages & mechanics').definitionExpression).toBe('objectid IN (3,7)');
+  });
+});
+
+describe('EconomyMap density view', () => {
+  it('shades the districts and hides the sites, with a legend; without it the sites come back', async () => {
+    fake.instances.length = 0;
+    const data = new Map([['12', { id: '12', name: 'Gasabo', youth: 300_000, count: 600, value: 20 }], ['11', { id: '11', name: 'Nyarugenge', youth: 100_000, count: 0, value: 0 }]]);
+    const filter = { active: new Set(['finance'] as SectorId[]), hidden: new Set<string>() };
+    const props = { filter, onFilter: () => {}, area: null, onSelect: () => {}, mode: 'light' as const, foodBasket: null, whereCtx: ctx };
+    const { rerender, getByText } = render(<EconomyMap {...props} density={{ data, measure: 'perYouth', onMeasure: () => {} }} />);
+    await flush();
+    const byTitle = (t: string) => fake.instances.find((l) => l.props.title === t)! as unknown as { visible: boolean; renderer: { classBreakInfos?: unknown[] } };
+    expect(byTitle('Bank branches').visible).toBe(false);
+    expect(byTitle('Districts').renderer.classBreakInfos?.length).toBeGreaterThan(1);
+    expect(getByText('Opportunities per 10,000 youth')).toBeInTheDocument();
+    rerender(<EconomyMap {...props} density={null} />);
+    await flush();
+    expect(byTitle('Bank branches').visible).toBe(true);
+    expect(byTitle('Districts').renderer.classBreakInfos).toBeUndefined();
   });
 });
 describe('map controls', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import '../lib/arcgis';
 import ArcGISMap from '@arcgis/core/Map';
@@ -6,7 +6,9 @@ import MapView from '@arcgis/core/views/MapView';
 import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
 import GeoJSONLayer from '@arcgis/core/layers/GeoJSONLayer';
 import SimpleRenderer from '@arcgis/core/renderers/SimpleRenderer';
+import ClassBreaksRenderer from '@arcgis/core/renderers/ClassBreaksRenderer';
 import SimpleMarkerSymbol from '@arcgis/core/symbols/SimpleMarkerSymbol';
+import CIMSymbol from '@arcgis/core/symbols/CIMSymbol';
 import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
 import PopupTemplate from '@arcgis/core/PopupTemplate';
 import Extent from '@arcgis/core/geometry/Extent';
@@ -18,11 +20,13 @@ import Polyline from '@arcgis/core/geometry/Polyline';
 import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
 import { EXTRA_SERVICES, LAYERS, districtWhere, layerPath, layerWhere, popupSpec, sectorLabel, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
 import { toMapGeoJson } from '../data/foodBasket';
+import type { FlagshipSet } from '../data/flagships';
 import type { Area } from '../data/area';
 import { basketOutlineWhere, basketPointWhere, outerEdges } from './areaFocus';
 import { layerShown, type SectorFilter } from '../data/sectorFilter';
 import { SERVICES, layerUrl, type FoodBasket } from '../lib/api';
 import { fmt } from '../lib/format';
+import { PER_YOUTH, densityBreaks, densityClasses, fmtDensity, type DensityDistrict, type DensityMeasure } from '../data/density';
 import { SECTOR_COLORS, type Mode } from '../theme';
 import { DEFAULT_BASEMAP, PAN_LIMIT, RWANDA_EXTENT, isDarkBasemap, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
@@ -40,6 +44,8 @@ interface Props {
   onSelect: (code: string | null) => void;
   mode: Mode;
   foodBasket: FoodBasket | null;
+  /** Youth agriculture flagship sites, placed at their sector's or district's centre. */
+  flagships?: FlagshipSet | null;
   /** What each layer needs to filter to one district (names, located object ids). */
   whereCtx: WhereContext;
   /** Records per sector and per layer in the current scope, for the filter panel. */
@@ -48,6 +54,38 @@ interface Props {
   shownTotal?: number;
   scopeTotal?: number;
   scopeLabel?: string;
+  /**
+   * District shading (the default view, with every category on): opportunities per district, by count or per
+   * 10,000 youth. Null shows the sites themselves, clustered.
+   */
+  density?: { data: Map<string, DensityDistrict>; measure: DensityMeasure; onMeasure: (m: DensityMeasure) => void } | null;
+}
+
+/** Density classes, light to dark; districts with nothing mapped get the grey of their own class. */
+const DENSITY_RAMP = {
+  light: ['#c7d2fe', '#a5b4fc', '#818cf8', '#6366f1', '#4338ca', '#312e81'],
+  dark: ['#312e81', '#4338ca', '#6366f1', '#818cf8', '#a5b4fc', '#c7d2fe'],
+} as const;
+const NONE_FILL = [148, 163, 184, 0.35];
+
+/** Classes, colours and renderer for the density view. */
+function densityStyle(data: Map<string, DensityDistrict>, measure: DensityMeasure, mode: Mode, outline: { color: number[]; width: number }) {
+  const values = [...data.values()].map((d) => d.value);
+  const max = Math.max(0, ...values);
+  const show = measure === 'total' ? (v: number) => fmt(Math.round(v)) : fmtDensity;
+  const classes = densityClasses(densityBreaks(values), max, show);
+  const ramp = DENSITY_RAMP[mode];
+  const colors = classes.map((_, i) => ramp[Math.round((i * (ramp.length - 1)) / Math.max(1, classes.length - 1))]);
+  const dict = JSON.stringify(JSON.stringify(Object.fromEntries([...data].map(([id, d]) => [id, d.value]))));
+  const renderer = new ClassBreaksRenderer({
+    valueExpression: `var d = Dictionary(${dict}); var k = $feature.district_id; IIf(HasKey(d, k), d[k], -1)`,
+    defaultSymbol: new SimpleFillSymbol({ color: [0, 0, 0, 0], outline }),
+    classBreakInfos: [
+      { minValue: -0.5, maxValue: 0, symbol: new SimpleFillSymbol({ color: NONE_FILL, outline }), label: 'None mapped' },
+      ...classes.map((c, i) => ({ minValue: c.min, maxValue: c.max, label: c.label, symbol: new SimpleFillSymbol({ color: [...hexRgb(colors[i]), 0.78], outline }) })),
+    ],
+  });
+  return { renderer, classes, colors };
 }
 
 /** Closer than this every site is drawn on its own, so its name can show. */
@@ -76,7 +114,21 @@ function popupFor(def: LayerDef): PopupTemplate {
   });
 }
 
-function pointRenderer(sector: SectorId, mode: Mode) {
+/** A five-pointed star (SVG path in a 100 x 100 box): flagship sites stand out from the round sites around them. */
+const STAR = 'M50 2 L61.8 36.2 L98 36.6 L69 58.3 L79.4 93 L50 72.4 L20.6 93 L31 58.3 L2 36.6 L38.2 36.2 Z';
+
+function pointRenderer(sector: SectorId, mode: Mode, star = false) {
+  if (star) {
+    return new SimpleRenderer({
+      symbol: new SimpleMarkerSymbol({
+        style: 'path',
+        path: STAR,
+        color: SECTOR_COLORS[sector][mode],
+        size: 20,
+        outline: { color: [255, 255, 255, 1], width: 1.5 },
+      }),
+    });
+  }
   return new SimpleRenderer({
     symbol: new SimpleMarkerSymbol({
       color: SECTOR_COLORS[sector][mode],
@@ -86,6 +138,59 @@ function pointRenderer(sector: SectorId, mode: Mode) {
     }),
   });
 }
+
+/**
+ * Areas (industrial parks): a tinted outline, plus a square marker at the centre that keeps a park visible
+ * at national scale, where its outline is a few pixels wide.
+ */
+function areaRenderer(sector: SectorId, mode: Mode) {
+  const [r, g, b] = hexRgb(SECTOR_COLORS[sector][mode]);
+  const solid = [r, g, b, 255];
+  const square = { rings: [[[0, 0], [16, 0], [16, 16], [0, 16], [0, 0]]] };
+  return new SimpleRenderer({
+    symbol: new CIMSymbol({
+      data: {
+        type: 'CIMSymbolReference',
+        symbol: {
+          type: 'CIMPolygonSymbol',
+          symbolLayers: [
+            {
+              type: 'CIMVectorMarker',
+              enable: true,
+              size: 13,
+              anchorPointUnits: 'Relative',
+              frame: { xmin: 0, ymin: 0, xmax: 16, ymax: 16 },
+              markerPlacement: { type: 'CIMMarkerPlacementPolygonCenter', method: 'OnPolygon', offsetX: 0, offsetY: 0, clipAtBoundary: false },
+              markerGraphics: [{
+                type: 'CIMMarkerGraphic',
+                geometry: square,
+                symbol: {
+                  type: 'CIMPolygonSymbol',
+                  symbolLayers: [
+                    { type: 'CIMSolidStroke', enable: true, width: 1.5, color: [255, 255, 255, 255] },
+                    { type: 'CIMSolidFill', enable: true, color: solid },
+                  ],
+                },
+              }],
+              scaleSymbolsProportionally: true,
+              respectFrame: true,
+            },
+            { type: 'CIMSolidStroke', enable: true, width: 1.5, color: solid },
+            { type: 'CIMSolidFill', enable: true, color: [r, g, b, 70] },
+          ],
+        },
+      } as unknown as __esri.CIMSymbolProperties['data'],
+    }),
+  });
+}
+
+/** The symbols for a layer: an area, a flagship star or a plain point. */
+function layerRenderer(def: LayerDef, mode: Mode) {
+  return def.shape === 'polygon' ? areaRenderer(def.sector, mode) : pointRenderer(def.sector, mode, def.source.kind === 'flagship');
+}
+
+/** Areas and flagship stars are never grouped. */
+const clusterable = (def: LayerDef) => def.shape !== 'polygon' && def.source.kind !== 'flagship';
 
 function clusters(sector: SectorId, mode: Mode, on: boolean) {
   if (!on) return null;
@@ -111,7 +216,7 @@ function nameLabels(def: LayerDef) {
   if (!def.nameField) return [];
   return [{
     labelExpressionInfo: { expression: `$feature.${def.nameField}` },
-    labelPlacement: 'above-center' as const,
+    labelPlacement: def.shape === 'polygon' ? ('always-horizontal' as const) : ('above-center' as const),
     minScale: NAME_SCALE,
     symbol: { ...LABEL_TEXT, font: { family: 'Noto Sans', size: 9.5, weight: 'bold' as const } },
   }];
@@ -130,12 +235,16 @@ interface Hover {
   title: string;
   sector: SectorId;
   count: number | null; // cluster: sites in it
+  /** In the density view: the district under the pointer. */
+  district?: DensityDistrict;
 }
 
 export default function EconomyMap({
-  filter, onFilter, area, areaRings = null, onSelect, mode, foodBasket, whereCtx,
-  sectorCounts = {}, layerCounts = new Map(), shownTotal = 0, scopeTotal = 0, scopeLabel = 'Rwanda',
+  filter, onFilter, area, areaRings = null, onSelect, mode, foodBasket, flagships = null, whereCtx,
+  sectorCounts = {}, layerCounts = new Map(), shownTotal = 0, scopeTotal = 0, scopeLabel = 'Rwanda', density = null,
 }: Props) {
+  const densityRef = useRef(density);
+  densityRef.current = density;
   const host = useRef<HTMLDivElement>(null);
   /** The map's whole box: what the expand button shows full screen. */
   const boxRef = useRef<HTMLDivElement>(null);
@@ -182,8 +291,8 @@ export default function EconomyMap({
         title: def.title,
         outFields: [...new Set([...(popupFor(def).outFields ?? []),...(def.nameField ? [def.nameField] : [])])],
         popupTemplate: popupFor(def),
-        renderer: pointRenderer(def.sector, mode),
-        featureReduction: clusters(def.sector, mode, true),
+        renderer: layerRenderer(def, mode),
+        featureReduction: clusters(def.sector, mode, clusterable(def)),
         labelingInfo: nameLabels(def),
       });
       layer.load().catch(() => live && setFailedLayers((f) => (f.includes(def.key) ? f : [...f, def.key])));
@@ -246,6 +355,15 @@ export default function EconomyMap({
     const move = mv.on('pointer-move', (e) => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(async () => {
+        const dens = densityRef.current;
+        if (dens) {
+          const res = await mv.hitTest(e, { include: [districts] }).catch(() => null);
+          const r = res?.results.find((x) => x.type === 'graphic');
+          const id = r && 'graphic' in r ? String(r.graphic.attributes?.district_id ?? '') : '';
+          const d = dens.data.get(id);
+          if (host.current) host.current.style.cursor = d ? 'pointer' : '';
+          return setHover(d ? { x: e.x, y: e.y, title: d.name, sector: 'trade', count: null, district: d } : null);
+        }
         const g = await pointHit(e).catch(() => null);
         const def = g ? defOf(g.layer) : undefined;
         if (host.current) host.current.style.cursor = g ? 'pointer' : '';
@@ -322,15 +440,40 @@ export default function EconomyMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foodBasket]);
 
+  // Flagship sites (a few dozen, placed at their sector's or district's centre): stars on top of everything,
+  // never clustered, so each one stays visible from the national view.
+  useEffect(() => {
+    const mv = viewRef.current;
+    if (!mv || !flagships || pointLayers.current.has('flagships')) return;
+    const def = LAYERS.find((l) => l.source.kind === 'flagship')!;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(flagships.geo)], { type: 'application/geo+json' }));
+    const layer = new GeoJSONLayer({
+      url,
+      title: def.title,
+      outFields: ['*'],
+      popupTemplate: popupFor(def),
+      renderer: pointRenderer(def.sector, mode, true),
+      labelingInfo: nameLabels(def),
+      definitionExpression: layerWhere(def, areaRef.current, whereCtx),
+      visible: layerShown(filter, def.key),
+    });
+    pointLayers.current.set(def.key, layer);
+    mv.map?.add(layer);
+    return () => URL.revokeObjectURL(url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flagships]);
+
   // Visibility follows the filter (panel and category chips).
   useEffect(() => {
+    // The density view shades districts instead of drawing the sites.
+    const sites = !density;
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
-      if (layer) layer.visible = layerShown(filter, def.key);
+      if (layer) layer.visible = sites && layerShown(filter, def.key);
     }
-    if (basketOutlineRef.current) basketOutlineRef.current.visible = layerShown(filter, 'food-basket');
+    if (basketOutlineRef.current) basketOutlineRef.current.visible = sites && layerShown(filter, 'food-basket');
     setHover(null);
-  }, [filter, foodBasket]);
+  }, [filter, foodBasket, flagships, !density]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Zoom to what the filter shows (as in School_report): a sector mapped only in Kigali flies to Kigali.
   // Not on first load, and not while a district is picked (the district frames the view then).
@@ -341,7 +484,7 @@ export default function EconomyMap({
       return;
     }
     const mv = viewRef.current;
-    if (!mv || area) return;
+    if (!mv || area || density) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       const shown = LAYERS.filter((d) => layerShown(filter, d.key)).map((d) => pointLayers.current.get(d.key)).filter((l) => !!l);
@@ -372,28 +515,36 @@ export default function EconomyMap({
       layer.definitionExpression = def.source.kind === 'foodBasket' ? basketPointWhere(area) : layerWhere(def, area, whereCtx);
     }
     if (basketOutlineRef.current) basketOutlineRef.current.definitionExpression = basketOutlineWhere(area);
-  }, [area, foodBasket, whereCtx]);
+  }, [area, foodBasket, flagships, whereCtx]);
 
-  // Theme and clustering: symbol colours and grouping.
+  // Theme and clustering: symbol colours and grouping (flagship stars are never grouped).
   useEffect(() => {
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
       if (!layer) continue;
-      layer.renderer = pointRenderer(def.sector, mode);
-      layer.featureReduction = clusters(def.sector, mode, clustered);
+      layer.renderer = layerRenderer(def, mode);
+      layer.featureReduction = clusters(def.sector, mode, clustered && clusterable(def));
     }
-  }, [mode, clustered, foodBasket]);
+  }, [mode, clustered, foodBasket, flagships]);
 
-  // District outlines.
+  // District outlines, or the density shading.
+  const style = useMemo(
+    () => (density ? densityStyle(density.data, density.measure, mode, { color: [255, 255, 255, 0.9], width: 1 }) : null),
+    [density?.data, density?.measure, mode], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   useEffect(() => {
     const d = districtsRef.current;
     if (!d) return;
-    d.labelsVisible = showDistricts;
+    d.labelsVisible = showDistricts || !!style;
+    if (style) {
+      d.renderer = style.renderer;
+      return;
+    }
     // Light outlines over imagery and the dark canvas, slate over the light basemaps.
     const line = isDarkBasemap(basemapId) ? [255, 255, 255] : [71, 85, 105];
     const outline = { color: [...line, showDistricts ? 0.75 : 0], width: 1 };
     d.renderer = new SimpleRenderer({ symbol: new SimpleFillSymbol({ color: [0, 0, 0, 0], outline }) });
-  }, [basemapId, showDistricts]);
+  }, [basemapId, showDistricts, style?.renderer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Highlight and frame the picked area: a province's or a district's shapes from the district layer;
   // a sector, cell or village from its village outlines, tinted, with its outer edge traced.
@@ -455,7 +606,14 @@ export default function EconomyMap({
       {hover && (
         <div className="pointer-events-none absolute z-30 max-w-[240px] rounded-lg border border-line bg-card px-3 py-2 text-xs shadow-card"
           style={{ left: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 250), top: hover.y + 14 }}>
-          {hover.count !== null ? (
+          {hover.district ? (
+            <>
+              <p className="font-semibold text-ink">{hover.district.name}</p>
+              <p className="tabular text-ink2"><b className="text-ink">{fmt(hover.district.count)}</b> opportunities mapped</p>
+              <p className="tabular text-ink2"><b className="text-ink">{fmtDensity(hover.district.youth ? (hover.district.count / hover.district.youth) * PER_YOUTH : 0)}</b> per 10,000 youth · {fmt(hover.district.youth)} youth</p>
+              <p className="mt-1 text-muted">Click to filter to this district</p>
+            </>
+          ) : hover.count !== null ? (
             <>
               <p className="tabular text-sm font-semibold text-ink">{fmt(hover.count)} sites</p>
               <p className="flex items-center gap-1.5 text-ink2">
@@ -474,6 +632,32 @@ export default function EconomyMap({
               <p className="mt-1 text-muted">Click for details</p>
             </>
           )}
+        </div>
+      )}
+
+
+      {density && style && (
+        <div className="absolute bottom-3 left-3 z-20 w-[min(216px,calc(100%-1.5rem))] rounded-xl border border-line bg-card p-2.5 text-xs text-ink2 shadow-[0_8px_24px_rgba(15,23,42,0.18)]">
+          <p className="font-semibold text-ink">{density.measure === 'total' ? 'Opportunities per district' : 'Opportunities per 10,000 youth'}</p>
+          <div className="mt-1.5 flex gap-0.5 rounded-md bg-surface p-0.5" role="radiogroup" aria-label="Shade districts by">
+            {([['perYouth', 'Per youth'], ['total', 'Total']] as const).map(([m, label]) => (
+              <button key={m} type="button" role="radio" aria-checked={density.measure === m} onClick={() => density.onMeasure(m)}
+                className={`flex-1 whitespace-nowrap rounded px-2 py-1 text-[11px] font-medium ${density.measure === m ? 'bg-card text-ink shadow-sm' : 'text-muted hover:text-ink'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <ul className="mt-2 space-y-1">
+            {[...style.classes].reverse().map((c, i) => (
+              <li key={c.label} className="tabular flex items-center gap-2">
+                <span className="h-3 w-4 shrink-0 rounded-sm" style={{ background: style.colors[style.classes.length - 1 - i] }} />{c.label}
+              </li>
+            ))}
+            <li className="flex items-center gap-2 text-muted">
+              <span className="h-3 w-4 shrink-0 rounded-sm" style={{ background: `rgba(${NONE_FILL.join(',')})` }} />None mapped
+            </li>
+          </ul>
+          <p className="mt-2 text-[10.5px] leading-snug text-muted">Pick a category above to see its sites on the map.</p>
         </div>
       )}
 

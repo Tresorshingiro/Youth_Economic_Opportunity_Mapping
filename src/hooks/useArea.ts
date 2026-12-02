@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { LAYERS, layerPath, layerWhere, needsSpatial, type WhereContext } from '../config/sectors';
 import { isAreaCode, unitsFromVillages, type Area, type DistrictUnits } from '../data/area';
 import { AuthExpiredError, countWhere, fetchAreaRings, fetchDistrictVillages, idsInArea, type FoodBasket } from '../lib/api';
+import { flagshipsInArea, type FlagshipSet } from '../data/flagships';
 
 /** The picked area from a query string (`?area=`, or the older `?district=`); only a valid code is accepted. */
 export function parseAreaParam(search: string): string | null {
@@ -83,7 +84,7 @@ export function basketInArea(fb: FoodBasket | null, area: Area | null) {
  * Outline, per-layer counts and location filters for an area below district level. Province and district
  * counts come from the per-district statistics already loaded, so they need nothing here.
  */
-export function useAreaData(area: Area | null, ctx: WhereContext, foodBasket: FoodBasket | null): AreaData {
+export function useAreaData(area: Area | null, ctx: WhereContext, foodBasket: FoodBasket | null, flagships: FlagshipSet | null = null): AreaData {
   const [data, setData] = useState<AreaData & { code: string | null }>({ ...EMPTY, code: null });
   const code = area && area.level !== 'province' && area.level !== 'district' ? area.code : null;
 
@@ -119,6 +120,8 @@ export function useAreaData(area: Area | null, ctx: WhereContext, foodBasket: Fo
   }, [code, ctx.names, ctx.pointIds]);
 
   if (!code || data.code !== code) return code ? { ...EMPTY, loading: true } : EMPTY;
-  const basket = data.counts ? new Map(data.counts).set('food-basket', basketInArea(foodBasket, area).length) : null;
+  const basket = data.counts
+    ? new Map(data.counts).set('food-basket', basketInArea(foodBasket, area).length).set('flagships', flagshipsInArea(flagships?.sites ?? [], area).length)
+    : null;
   return { ...data, counts: basket };
 }

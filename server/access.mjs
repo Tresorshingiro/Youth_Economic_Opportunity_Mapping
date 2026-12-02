@@ -21,9 +21,11 @@ const SERVER_PROXY_BASE = '/api/portal/srv';
  * everything else are a 403.
  */
 // Hosted services, plus Education_Facilities (published from a database, so outside Hosted/).
-const SERVICE = '\\/rest\\/services\\/(?:Hosted\\/(?:youth_district|Youth_Opportunities|population_characteristics|labor_force|economic_activity|education|neet|internet_ict|FoodBasketSitesJoined|HealthPosts|HealthCenters|RW_Mining_Register_Admin|Rwanda_Village_to_Province_Administrative_Boundaries|District_Labour_Force_Indicators_2025)|Education_Facilities)\\/FeatureServer';
-const META = new RegExp(`^(?:\\/rest\\/info|${SERVICE}(?:\\/layers|\\/\\d+)?)\\/?$`);
-const QUERY = new RegExp(`^${SERVICE}(?:\\/\\d+)?\\/query\\/?$`);
+const SERVICE = '\\/rest\\/services\\/(?:Hosted\\/(?:youth_district|Youth_Opportunities|FoodBasketSitesJoined|HealthPosts|HealthCenters|RW_Mining_Register_Admin|Rwanda_Village_to_Province_Administrative_Boundaries|District_Labour_Force_Indicators_2025|agriculture_flagship_project|Coffee_Washing_Stations|markets|Industrial_parks)|Education_Facilities)\\/FeatureServer';
+// Private clinics (2) and district hospitals (5) from the Detect_Mining analysis service; its other layers stay closed.
+const HEALTH_LAYERS = '\\/rest\\/services\\/Detect_Mining\\/FeatureServer\\/[25]';
+const META = new RegExp(`^(?:\\/rest\\/info|${SERVICE}(?:\\/layers|\\/\\d+)?|${HEALTH_LAYERS}|\\/rest\\/services\\/Detect_Mining\\/FeatureServer)\\/?$`);
+const QUERY = new RegExp(`^(?:${SERVICE}(?:\\/\\d+)?|${HEALTH_LAYERS})\\/query\\/?$`);
 
 /** Output formats that never render an HTML Services Directory page (which embeds the token in links). */
 const FORMATS = new Set(['json', 'pjson', 'pbf', 'geojson']);

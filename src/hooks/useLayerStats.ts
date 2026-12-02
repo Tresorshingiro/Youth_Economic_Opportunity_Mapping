@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { LAYERS, layerPath, type LayerDef } from '../config/sectors';
+import { EXTRA_SERVICES, LAYERS, layerPath, type LayerDef } from '../config/sectors';
 import type { LayerStats } from '../data/economy';
 import {
   AuthExpiredError,
@@ -7,11 +7,14 @@ import {
   countByDistrictName,
   fetchDistrictShapes,
   fetchFoodBasketRows,
+  fetchPointGeometries,
+  fetchSectorCentre,
   queryAll,
   type FoodBasket,
 } from '../lib/api';
 import { districtOfPoint, type DistrictShape } from '../lib/pointInPolygon';
 import { buildFoodBasket } from '../data/foodBasket';
+import { FLAGSHIP_FIELDS, districtCentre, flagshipsByDistrict, parseFlagships, placeFlagships, sectorLookupKey, sectorLookups, type FlagshipSet } from '../data/flagships';
 
 /** Layer key -> district id -> object ids, for layers placed by location. */
 export type PointIds = Map<string, Map<string, number[]>>;
@@ -23,6 +26,7 @@ interface ServiceResult {
 
 let statsCache: Promise<ServiceResult> | null = null;
 let basketCache: Promise<FoodBasket> | null = null;
+let flagshipCache: Promise<FlagshipSet> | null = null;
 let shapesCache: Promise<DistrictShape[]> | null = null;
 /** District outlines, fetched once for every layer that is placed by location. */
 const shapes = () => {
@@ -40,11 +44,40 @@ async function loadFoodBasket(): Promise<FoodBasket> {
   return buildFoodBasket(rows, needsShapes ? await shapes().catch(() => []) : []);
 }
 
+/**
+ * Flagship sites: 29 table rows without coordinates. Each is matched to its district (and sector, when named)
+ * and placed at that area's centre.
+ */
+async function loadFlagships(): Promise<FlagshipSet> {
+  const [rows, districts] = await Promise.all([
+    queryAll(`${EXTRA_SERVICES.flagships}/27`, '1=1', FLAGSHIP_FIELDS),
+    shapes(),
+  ]);
+  const sites = parseFlagships(rows, new Map(districts.map((d) => [d.id, d.name ?? ''])));
+  const found = await Promise.all(sectorLookups(sites).map(async (l) => {
+    const hit = await fetchSectorCentre(l.districtId, l.sector).catch((e) => {
+      if (e instanceof AuthExpiredError) throw e;
+      return null;
+    });
+    return hit ? ([sectorLookupKey(l.districtId, l.sector), hit] as const) : null;
+  }));
+  const sectors = new Map(found.filter((x) => x !== null));
+  const centres = new Map(districts.flatMap((d) => {
+    const c = districtCentre(d.rings);
+    return c ? [[d.id, c] as [string, [number, number]]] : [];
+  }));
+  return placeFlagships(sites, sectors, centres);
+}
+
 const urlOf = (def: LayerDef) => layerPath(def);
 
 /** Place each record of a coordinates-only layer in the district it falls inside. */
 async function countByLocation(def: LayerDef, shapes: Promise<DistrictShape[]>): Promise<{ counts: Map<string, number>; ids: Map<string, number[]> }> {
-  const [rows, districts] = await Promise.all([queryAll(urlOf(def), def.baseWhere ?? '1=1', 'objectid,longitude,latitude'), shapes]);
+  // Positions from longitude/latitude fields, or from the geometry for layers that keep them nowhere else.
+  const read = def.pointsFrom === 'geometry'
+    ? fetchPointGeometries(urlOf(def), def.baseWhere ?? '1=1').then((list) => list.map((p) => ({ objectid: p.objectid, longitude: p.lon, latitude: p.lat })))
+    : queryAll(urlOf(def), def.baseWhere ?? '1=1', 'objectid,longitude,latitude');
+  const [rows, districts] = await Promise.all([read, shapes]);
   const ids = new Map<string, number[]>();
   for (const r of rows) {
     const lon = Number(r.longitude);
@@ -101,9 +134,10 @@ function basketStats(fb: FoodBasket): LayerStats {
  * food basket sites (about 13,000 rows) load independently: the page is ready as soon as the
  * counts are in, and the food basket joins when its download finishes.
  */
-export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; foodBasket: FoodBasket | null; loading: boolean } {
+export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; foodBasket: FoodBasket | null; flagships: FlagshipSet | null; loading: boolean } {
   const [service, setService] = useState<ServiceResult>({ stats: [], pointIds: new Map() });
   const [basket, setBasket] = useState<{ fb: FoodBasket; stats: LayerStats } | { failed: true } | null>(null);
+  const [flag, setFlag] = useState<FlagshipSet | 'failed' | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -123,6 +157,11 @@ export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; food
     basketCache
       .then((fb) => live && setBasket({ fb, stats: basketStats(fb) }))
       .catch(() => live && setBasket({ failed: true }));
+    if (!flagshipCache) {
+      flagshipCache = loadFlagships();
+      flagshipCache.catch(() => (flagshipCache = null));
+    }
+    flagshipCache.then((f) => live && setFlag(f)).catch(() => live && setFlag('failed'));
     return () => {
       live = false;
     };
@@ -131,5 +170,7 @@ export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; food
   const foodBasket = basket && 'fb' in basket ? basket.fb : null;
   const extra: LayerStats[] =
     basket === null ? [] : 'fb' in basket ? [basket.stats] : [{ key: 'food-basket', status: 'failed', byDistrict: new Map() }];
-  return { stats: [...service.stats, ...extra], pointIds: service.pointIds, foodBasket, loading };
+  const flagships = flag && flag !== 'failed' ? flag : null;
+  const flagStats: LayerStats[] = flag === null ? [] : [{ key: 'flagships', status: flag === 'failed' ? 'failed' : 'ok', byDistrict: flagships ? flagshipsByDistrict(flagships.sites) : new Map() }];
+  return { stats: [...service.stats, ...extra, ...flagStats], pointIds: service.pointIds, foodBasket, flagships, loading };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classBreaks, classify, parseDistricts, provinceForSelection, summarize , equalIntervals, groupCount, groupLabel, spreadRamp } from './youth';
+import { SMALLINT_MAX, neetCount, classBreaks, classify, parseDistricts, provinceForSelection, summarize , equalIntervals, groupCount, groupLabel, spreadRamp } from './youth';
 
 // Nyarugenge and Gasabo are real rows from youth_district_population; Huye is a consistent fixture.
 const ROWS = [
@@ -134,5 +134,23 @@ describe('groupCount', () => {
     expect(groupCount(d, 1)).toBe(35);
     expect(groupCount(d, 2, 'male')).toBe(12);
     expect(groupLabel(1, 'female')).toBe('Young women (21–25)');
+  });
+});
+
+describe('NEET by sex from the youth layer', () => {
+  it('reads the female and male NEET counts with the rate', () => {
+    const [d] = parseDistricts([{ district_id: '11', district: 'Nyarugenge', province: 'City of Kigali', female: 66546, male: 59678, neet: 19.4, female_neet_pop: 12910, male_neet_pop: 11578 }]);
+    expect(d.neet).toEqual({ rate: 19.4, female: 12910, male: 11578 });
+  });
+
+  it('works out again a count cut off at the field limit (Gasabo women: 32,767)', () => {
+    const [d] = parseDistricts([{ district_id: '12', district: 'Gasabo', province: 'City of Kigali', female: 164492, male: 147848, neet: 21.3, female_neet_pop: SMALLINT_MAX, male_neet_pop: 31492 }]);
+    expect(d.neet).toEqual({ rate: 21.3, female: 35037, male: 31492 });
+    expect(neetCount(1200, 10000, 12)).toBe(1200);
+  });
+
+  it('has no NEET figures when the layer leaves them empty', () => {
+    const [d] = parseDistricts([{ district_id: '99', district: 'X', province: 'Y', female: 10, male: 10 }]);
+    expect(d.neet).toBeNull();
   });
 });

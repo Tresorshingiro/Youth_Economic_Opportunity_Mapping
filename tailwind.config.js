@@ -5,6 +5,8 @@ export default {
     extend: {
       colors: {
         surface: 'var(--surface)',
+        gap: 'var(--gap)',
+        'gap-soft': 'var(--gap-soft)',
         card: 'var(--card)',
         ink: 'var(--ink)',
         ink2: 'var(--ink2)',

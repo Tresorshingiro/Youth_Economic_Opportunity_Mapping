@@ -2,8 +2,8 @@
 
 Ministry of Youth and Arts: a signed-in web app for Ministry staff with two linked map-and-chart pages.
 
-- **Youth Demographics:** youth (16–30) by district, age group and sex, from `Hosted/youth_district`.
-- **Economic Opportunity Mapping:** existing economic activity by category (Mining is its own category; Bralirwa selling points sit under Industry & Manufacturing, hidden by default), from `Hosted/Youth_Opportunities` (16 layers), food basket sites (`FoodBasketSitesJoined`), health centres and health posts (`HealthCenters`, `HealthPosts`), registered mine sites (`RW_Mining_Register_Admin`), and TVET schools and universities (`Education_Facilities` layers 2 and 4; layer 2 holds every secondary school, so only `school_category = 'TVET'` is used).
+- **Youth Demographics:** youth (16–30) by district, age group and sex, from `Hosted/youth_district`; district NEET, unemployment, participation and median pay from `District_Labour_Force_Indicators_2025`; and mapped opportunities per 1,000 youth (the Economic page's layers, Bralirwa left out).
+- **Economic Opportunity Mapping:** existing economic activity by category (Mining is its own category; Bralirwa selling points sit under Industry & Manufacturing, hidden by default), from `Hosted/Youth_Opportunities` (16 layers), food basket sites (`FoodBasketSitesJoined`), health centres and health posts (`HealthCenters`, `HealthPosts`), district hospitals and private clinics (`Detect_Mining` layers 5 and 2), registered mine sites (`RW_Mining_Register_Admin`), industrial parks and special economic zones (`Industrial_parks` layer 10), markets (`markets`), coffee washing stations (`Coffee_Washing_Stations`), youth agriculture flagship sites (`agriculture_flagship_project`), and TVET schools and universities (`Education_Facilities` layers 2 and 4; layer 2 holds every secondary school, so only `school_category = 'TVET'` is used).
 
 Data is read live from the portal's feature services. Design: `docs/superpowers/specs/2026-12-01-youth-economic-opportunity-design.md`.
 
@@ -16,7 +16,12 @@ Users sign in with their portal account. The Node server (`server/access.mjs`) e
 - `/rest/services/Hosted/Youth_Opportunities/FeatureServer/...`
 - `/rest/services/Hosted/FoodBasketSitesJoined/FeatureServer/...`, `HealthPosts`, `HealthCenters`, `RW_Mining_Register_Admin` and `Rwanda_Village_to_Province_Administrative_Boundaries` (same form)
 - `/rest/services/Education_Facilities/FeatureServer/...` (not under `Hosted/`)
+- `/rest/services/Detect_Mining/FeatureServer/2` and `/5` only (not under `Hosted/`): private clinics and district hospitals under Health. The service's other layers (schools, roads, detected mining areas) are refused. Every app user's account needs this item shared with it.
 - `/rest/services/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/...`: district youth NEET rate, unemployment and earnings (LFS 2025) on the Youth page; joined to districts by name. Every app user's account needs this item shared with it.
+- `/rest/services/Hosted/Industrial_parks/FeatureServer/10/...`: industrial parks and SEZs (Industry & Manufacturing), 11 outlines joined to districts by name. Every app user's account needs this item shared with it.
+- `/rest/services/Hosted/markets/FeatureServer/0/...`: markets (Trade & Commerce), placed by location. Every app user's account needs this item shared with it.
+- `/rest/services/Hosted/Coffee_Washing_Stations/FeatureServer/0/...`: coffee washing stations (Agriculture), placed by location. Every app user's account needs this item shared with it.
+- `/rest/services/Hosted/agriculture_flagship_project/FeatureServer/27/...`: youth agriculture flagship sites (a table, no coordinates) on the Economic page, placed at their sector's or district's centre. Every app user's account needs this item shared with it.
 
 Everything else returns 403.
 
@@ -81,6 +86,23 @@ Province and district totals come from the per-district counts already loaded; s
 
 Read live from `FoodBasketSitesJoined` (about 13,000 sites). The service stores each site's outline; the app makes a point per site from `x_long`/`y_lat` so sites cluster at national scale, and draws the outlines when zoomed in close. Only the fields in `FOOD_BASKET_FIELDS` (`src/lib/api.ts`) are requested: contact names, phone numbers and usernames never reach the browser. Rows marked `todelete = yes` are left out. The service's `district_id` is empty, so a site's district is the first two digits of its admin sector code, or, without one, the district its location falls in. Kinyarwanda crop names are translated to English.
 
+## Category tabs and gaps (Economic page)
+
+The Economic page has an **Overview** tab and one tab per category with data. The open tab is kept in `?tab=` and the area in `?area=`, so a link such as `/economy?tab=agriculture&area=53` opens agriculture for one district. The gap figures are in `src/data/gaps.ts`:
+
+- **Rate:** sites per 10,000 youth (16–30) in a district. The national rate is all sites divided by all youth.
+- **Comparison with Rwanda:** a district's rate divided by the national rate. A district is "lacking" under 0.5×.
+- **Bralirwa selling points** are never counted.
+- **Below district level** no rate is shown, because youth is only known per district.
+- **"Most lacking districts"** on the Overview ignores categories mapped in fewer than 10 districts, since those gaps are gaps in the data.
+
+Category details come from one grouped count query each, run only when the tab opens:
+
+- Mining: minerals and type of working.
+- Trade & Commerce: trade-centre types.
+- Agriculture: coffee washing station status.
+- Industry & Manufacturing: the industrial parks list.
+
 ## Maps
 
 Both maps open on Esri imagery (keyless tiles), brightened a little, with place labels once zoomed in. Everything outside Rwanda is shaded and the view cannot be panned away from the country. The outline used for the shading is `src/maps/rwanda-outline.json`, the union of the district shapes in `server/data/district-boundaries.json`. If those shapes change, regenerate it:
@@ -95,6 +117,14 @@ npm run data:rwanda-outline
 - `Trade_centres.covered/paved/stands` have inconsistent values (`nO`, `?`, blanks).
 - Several layers cover only 1–4 districts (shopping centres, coffee shops, international organisations, garages). The "Data coverage" chart shows this so gaps aren't read as a lack of opportunity.
 - Education, qualification and employment indicators have no source layer yet.
+- `agriculture_flagship_project` (table 27) has empty `latitude`/`longitude` on all 29 rows. The app maps each site at the centre of its sector (8 sites) or district (15); 6 have no district (the six seed hubs, and `HYDRO-01` 'Kibondo', which is not a district) and are listed but not mapped. GPS points would put them where they really are.
+- `youth_district_population.female_neet_pop` / `male_neet_pop` are the district NEET rate applied to each sex's population, not survey rates by sex, so women and men always get the same rate. The app shows them as interim figures until the Labour Force Survey's district rates by sex are published.
+- Those two fields are small integers (at most 32,767): Gasabo's female count is cut off at 32,767 instead of about 35,037. The app works it out again from the rate; the fields should be Integer.
 - `FoodBasketSitesJoined.district_id` is empty for every row, and about a third of rows have no admin sector code either.
 - Three health posts have no district.
-- Not yet published: SACCOs and MFIs, special economic zones, TVET and universities, ICT, cooperatives, wetlands, infrastructure projects, and the green, creative, professional and construction sectors.
+- Hospitals and clinics only exist inside `Detect_Mining`, a mining-risk analysis service: 40 district hospitals in 27 districts and 36 private clinics in 17 districts. A standalone health-facility service would be a safer source. Pharmacies have no layer yet.
+- Not yet published: SACCOs and MFIs, other secondary schools and VTCs, ICT, agricultural cooperatives, wetlands and YAF, infrastructure projects, and the green, creative, professional and construction sectors.
+- `Industrial_parks` has 11 sites in 10 districts; `capture` is 'Unknown' for all, and the area's own `objectid` (SmallInteger) is used for filtering, not the service's `objectid_1`.
+- `Detect_Mining` layer 10 (`Detected_Mining_Site`, 839 areas) marks 574 sites 'Detected Illegal' and 265 'Legal'. The app keeps the RMB register for mining opportunities; the detection layer suits a risk or enforcement view.
+- `markets`: coordinates are rounded to two decimals (about 1 km), so several markets share one point and a market near a district border can fall in the next district. `admin2` has 31 district names for 30 districts (one is spelt differently). The app places markets by location, not by name.
+- `Coffee_Washing_Stations`: `x`/`y` hold projected values (the geometry is fine), 8 of 207 rows have no province or district, and `status` is spelt several ways (`Underconstructio`, `Fonctional`, blanks); the popup tidies it. The survey dates are 2006–2011 (OCIR, NAEB, SPREAD), so status may be out of date.

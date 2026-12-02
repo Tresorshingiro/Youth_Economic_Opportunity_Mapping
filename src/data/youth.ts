@@ -11,6 +11,11 @@ export interface District {
   sexByAge: { male: [number, number, number]; female: [number, number, number] };
   /** Youth as a share of the district's population, in percent. */
   youthPct: number;
+  /**
+   * NEET youth by sex, from the layer's female_neet_pop / male_neet_pop (null when missing). Interim figures: the
+   * data team derived them from the district NEET rate applied to each sex's population, not from survey rates by sex.
+   */
+  neet?: { rate: number | null; female: number; male: number } | null;
 }
 
 export const AGE_GROUPS = ['16–20', '21–25', '26–30'] as const;
@@ -19,7 +24,28 @@ export const AGE_GROUPS = ['16–20', '21–25', '26–30'] as const;
 export const YOUTH_FIELDS = [
   'district_id', 'district', 'province', 'total_youth_number', 'f16_20_pop', 'f21_25_pop', 'f26_30_pop',
   'male_16_20', 'female_16_20', 'male_21_25', 'female_21_25', 'male_26_30', 'female_26_30', 'male', 'female', 'youth_percentage',
+  'neet', 'female_neet_pop', 'male_neet_pop',
 ].join(',');
+
+/** The largest value the layer's NEET count fields (small integers) can hold: a count at it was cut off. */
+export const SMALLINT_MAX = 32_767;
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const x = Number(v);
+  return Number.isFinite(x) ? x : null;
+};
+
+/**
+ * A NEET count from the layer. One cut off at the field's limit is worked out again the way the layer
+ * computes it (the sex's youth population times the district NEET rate).
+ */
+export function neetCount(raw: unknown, population: number, rate: number | null): number | null {
+  const v = num(raw);
+  if (v === null) return null;
+  if (v >= SMALLINT_MAX && rate !== null && population > 0) return Math.round((population * rate) / 100);
+  return v;
+}
 
 const n = (v: unknown): number => {
   const x = Number(v);
@@ -41,6 +67,12 @@ export function parseDistricts(rows: Record<string, unknown>[]): District[] {
       female: [n(r.female_16_20), n(r.female_21_25), n(r.female_26_30)],
     },
     youthPct: n(r.youth_percentage),
+    neet: (() => {
+      const rate = num(r.neet);
+      const female = neetCount(r.female_neet_pop, n(r.female), rate);
+      const male = neetCount(r.male_neet_pop, n(r.male), rate);
+      return female === null || male === null ? null : { rate, female, male };
+    })(),
   }));
 }
 

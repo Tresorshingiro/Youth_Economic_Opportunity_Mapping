@@ -41,8 +41,8 @@ function Swatch({ state, color, small = false }: { state: 'on' | 'partly' | 'off
  * its layers underneath. Kept in step with the sector chips above the map.
  */
 export default function EconomyFilterPanel(p: Props) {
-  // Open on wider screens; on a phone the panel would cover most of the map, so it starts folded.
-  const [open, setOpen] = useState(() => typeof window === 'undefined' || typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 640px)').matches);
+  // Folded at first, so the map shows in full; one click opens the legend and its filters.
+  const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<SectorId | null>(null);
 
   return (

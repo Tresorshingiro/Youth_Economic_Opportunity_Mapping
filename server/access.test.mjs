@@ -125,19 +125,14 @@ describe('proxy', () => {
     expect(stub.calls.some((c) => c.url.pathname.includes('/Hosted/Other'))).toBe(false);
   });
 
-  it('allows the six youth statistics tables used by the Ministry dashboard (query only)', async () => {
-    const stub = portalStub();
-    const mw = createAccessMiddleware(stub);
+  it('no longer forwards the six national youth statistics tables (the Youth page dropped them)', async () => {
+    const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
     for (const s of ['population_characteristics', 'labor_force', 'economic_activity', 'education', 'neet', 'internet_ict']) {
-      const ok = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${s}/FeatureServer/0/query?where=1%3D1&f=json`, headers: { cookie } }));
-      expect(ok.res.statusCode, s).not.toBe(403);
-      const edit = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${s}/FeatureServer/0/applyEdits?f=json`, headers: { cookie } }));
-      expect(edit.res.statusCode, `${s} edits`).toBe(403);
+      const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${s}/FeatureServer/0/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(res.statusCode, s).toBe(403);
     }
-    expect(stub.calls.some((c) => c.url.pathname.includes('/Hosted/neet/FeatureServer/0/query'))).toBe(true);
   });
-
   it('rejects path traversal out of the allowlist', async () => {
     const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
@@ -294,6 +289,28 @@ describe('food basket, health and mining services', () => {
     }
     const other = await call(mw, fakeReq({ url: '/api/portal/srv/rest/services/Other/FeatureServer/0/query?f=json', headers: { cookie } }));
     expect(other.res.statusCode).toBe(403);
+  });
+
+  it('forwards queries to the agriculture flagship table, the coffee washing stations, the markets and the industrial parks', async () => {
+    const mw = createAccessMiddleware(portalStub());
+    const cookie = await signIn(mw);
+    for (const path of ['agriculture_flagship_project/FeatureServer/27', 'Coffee_Washing_Stations/FeatureServer/0', 'markets/FeatureServer/0', 'Industrial_parks/FeatureServer/10']) {
+      const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${path}/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(res.statusCode, path).toBe(200);
+    }
+  });
+
+  it('forwards the clinic and hospital layers of Detect_Mining, and no other layer of it', async () => {
+    const mw = createAccessMiddleware(portalStub());
+    const cookie = await signIn(mw);
+    for (const id of [2, 5]) {
+      const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Detect_Mining/FeatureServer/${id}/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(res.statusCode, String(id)).toBe(200);
+    }
+    for (const id of [0, 10, 25]) {
+      const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Detect_Mining/FeatureServer/${id}/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(res.statusCode, String(id)).toBe(403);
+    }
   });
 
   it('still refuses the other mining services and the old snapshot route', async () => {

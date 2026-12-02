@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import { ChevronDown, LogOut } from 'lucide-react';
 import { useAuth } from '../auth';
 import { ThemeToggle } from '../theme';
@@ -21,7 +21,6 @@ function initials(name: string) {
 
 export default function TopBar() {
   const { user, logout } = useAuth();
-  const { search } = useLocation();
   const [open, setOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -34,9 +33,6 @@ export default function TopBar() {
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
-  // Carry only the district selection across tabs, nothing page-specific.
-  const district = new URLSearchParams(search).get('district');
-  const carry = district ? `?district=${encodeURIComponent(district)}` : '';
   const name = user?.fullName || user?.username || '';
 
   return (
@@ -53,7 +49,7 @@ export default function TopBar() {
 
         <nav aria-label="Pages" className="order-last flex w-full items-center gap-1 rounded-full border border-line bg-surface p-1 md:order-none md:ml-auto md:w-auto">
           {TABS.map((t) => (
-            <NavLink key={t.to} to={`${t.to}${carry}`}
+            <NavLink key={t.to} to={t.to}
               className={({ isActive }) =>
                 `flex-1 whitespace-nowrap rounded-full px-3 py-1.5 text-center text-sm font-medium transition md:flex-none md:px-4 ${
                   isActive ? 'bg-accent text-on-accent shadow-sm' : 'text-ink2 hover:bg-card hover:text-ink'

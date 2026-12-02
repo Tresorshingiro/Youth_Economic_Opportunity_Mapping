@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthExpiredError, arcgisJson, countByDistrict, countByDistrictName, fetchDistrictShapes, layerUrl, queryAll, setAuthExpiredHandler } from './api';
+import { AuthExpiredError, arcgisJson, countByDistrict, countByDistrictName, countByField, fetchDistrictShapes, idsInArea, layerUrl, queryAll, setAuthExpiredHandler } from './api';
 
 function mockFetch(...bodies: Array<{ status?: number; body: unknown }>) {
   const fn = vi.fn();
@@ -112,5 +112,36 @@ describe('queryAll', () => {
     const rows = await queryAll('/layer/5');
     expect(rows).toEqual([{ a: 1 }, { a: 2 }, { a: 3 }]);
     expect(String(f.mock.calls[1][0])).toContain('resultOffset=2');
+  });
+});
+
+describe('idsInArea', () => {
+  it('keeps points and outlines whose spot falls inside the area', async () => {
+    const square = (x: number, y: number) => [[[x, y], [x + 1, y], [x + 1, y + 1], [x, y + 1], [x, y]]];
+    mockFetch({ body: { features: [
+      { attributes: { objectid: 1 }, geometry: { x: 0.5, y: 0.5 } },
+      { attributes: { objectid: 2 }, geometry: { x: 3, y: 3 } },
+      { attributes: { objectid: 3 }, geometry: { rings: square(0.2, 0.2).map((r) => r.map(([x, y]) => [x * 0.5, y * 0.5])) } },
+      { attributes: { objectid: 4 }, geometry: { rings: square(5, 5) } },
+    ] } });
+    expect(await idsInArea('/layer', square(0, 0))).toEqual([1, 3]);
+  });
+});
+
+describe('countByField', () => {
+  it('counts records per value, most first, with blanks as "Not recorded"', async () => {
+    const fetch = mockFetch({ body: { features: [
+      { attributes: { commodity: 'Coltan', n: 4 } },
+      { attributes: { commodity: '  ', n: 2 } },
+      { attributes: { commodity: 'Cassiterite', n: 9 } },
+      { attributes: { commodity: null, n: 1 } },
+    ] } });
+    expect(await countByField('/layer', 'commodity', "kind = 'x'")).toEqual([
+      { value: 'Cassiterite', count: 9 },
+      { value: 'Coltan', count: 4 },
+      { value: 'Not recorded', count: 3 },
+    ]);
+    const url = String(fetch.mock.calls[0][0]);
+    expect(url).toContain('groupByFieldsForStatistics=commodity');
   });
 });

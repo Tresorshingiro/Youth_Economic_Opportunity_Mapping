@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, FilterX } from 'lucide-react';
 import EChart from '../components/EChart';
-import { ChartCard, KpiCard } from '../components/Cards';
-import NationalIndicators from '../components/NationalIndicators';
-import { ageMixOption, ageOption, ageSexOption, districtRankOption, neetRankOption, provinceOption } from '../charts/youthCharts';
+import { ChartCard, KpiCard, ShareBar } from '../components/Cards';
+import { rankOption } from '../charts/districtCharts';
+import { opportunitiesByDistrict, perThousand } from '../data/districtIndicators';
+import { useLayerStats } from '../hooks/useLayerStats';
+import { NEET_COLOR, SEX_COLORS, ageMixOption, ageOption, ageSexOption, districtRankOption, neetRankOption, provinceOption } from '../charts/youthCharts';
 import Segmented from '../components/Segmented';
 import { useDistrictLabour } from '../hooks/useDistrictLabour';
 import { neetRank } from '../data/labour';
@@ -59,19 +61,76 @@ export default function YouthPage() {
   // NEET per district within the scope, for the card and the chart.
   const neetRows = useMemo(() => scoped.flatMap((d) => {
     const l = labour.get(d.id);
-    return l && l.neet !== null ? [{ id: d.id, name: d.name, province: d.province, neet: l.neet, unemployment: l.unemployment, earnings: l.earnings }] : [];
+    return l && l.neet !== null
+      ? [{ id: d.id, name: d.name, province: d.province, neet: l.neet, unemployment: l.unemployment, earnings: l.earnings, bySex: d.neet ? { female: d.neet.female, male: d.neet.male } : null }]
+      : [];
   }), [scoped, labour]);
   const lfsYear = [...labour.values()][0]?.year ?? null;
-  const neetOpt = useMemo(() => neetRankOption(neetRows, selected, mode, lfsYear), [neetRows, selected, mode, lfsYear]);
+  const neetOpt = useMemo(() => neetRankOption(neetRows, selected, mode, lfsYear, sex), [neetRows, selected, mode, lfsYear, sex]);
+  // NEET young women and men in the picked district, or across the districts on show.
+  const neetSex = useMemo(() => {
+    const ds = sel ? [sel] : scoped;
+    const known = ds.filter((d) => d.neet);
+    if (!known.length) return null;
+    return { female: known.reduce((a, d) => a + d.neet!.female, 0), male: known.reduce((a, d) => a + d.neet!.male, 0) };
+  }, [sel, scoped]);
+  const neetSexBar = neetSex ? (
+    <ShareBar label={`NEET youth: ${pct(neetSex.female, neetSex.female + neetSex.male)} female, ${pct(neetSex.male, neetSex.female + neetSex.male)} male`} parts={[
+      { key: 'female', name: 'Female', value: neetSex.female, color: SEX_COLORS[mode].female },
+      { key: 'male', name: 'Male', value: neetSex.male, color: SEX_COLORS[mode].male },
+    ]} />
+  ) : undefined;
+  const NEET_NOTE = 'Youth not in employment, education or training. Rate from the 2025 Labour Force Survey district table; the female and male counts are interim figures from the youth district layer (the district rate applied to each sex), until survey figures by sex are published.';
   const byNeet = [...neetRows].sort((a, b) => b.neet - a.neet);
   const selNeet = sel ? labour.get(sel.id)?.neet ?? null : null;
   const selRank = sel ? neetRank(sel.id, labour, districts.map((d) => d.id)) : null;
+
+  // District indicators: LFS 2025 labour figures, NEET against population, and mapped opportunities per youth.
+  const [labourMeasure, setLabourMeasure] = useState<'unemployment' | 'participation' | 'earnings'>('unemployment');
+  const labourOpt = useMemo(() => {
+    const pick = (id: string) => labour.get(id)?.[labourMeasure] ?? null;
+    const rows = scoped.flatMap((d) => {
+      const v = pick(d.id);
+      return v === null ? [] : [{ id: d.id, name: d.name, province: d.province, value: v }];
+    });
+    const money = labourMeasure === 'earnings';
+    return {
+      count: rows.length,
+      option: rankOption(rows, selected, mode, {
+        name: money ? 'Median monthly pay' : labourMeasure === 'unemployment' ? 'Unemployment rate' : 'Labour force participation',
+        color: money ? '#16a34a' : labourMeasure === 'unemployment' ? NEET_COLOR[mode] : '#0891b2',
+        show: money ? (v) => `${compact(v)} RWF` : (v) => `${v.toFixed(1)}%`,
+        axis: money ? (v) => compact(v) : (v) => `${v}%`,
+        footnote: `LFS ${lfsYear ?? ''}, ages 16+`,
+      }),
+    };
+  }, [scoped, labour, labourMeasure, selected, mode, lfsYear]);
+  const { stats: layerStats, loading: oppsLoading } = useLayerStats();
+  const opps = useMemo(() => opportunitiesByDistrict(layerStats), [layerStats]);
+  const oppsOpt = useMemo(() => rankOption(
+    scoped.map((d) => ({
+      id: d.id, name: d.name, province: d.province,
+      value: perThousand(opps.get(d.id) ?? 0, d.total) ?? 0,
+      extra: [['Mapped opportunities', fmt(opps.get(d.id) ?? 0)], ['Youth (16–30)', fmt(d.total)]] as [string, string][],
+    })),
+    selected, mode,
+    { name: 'Per 1,000 youth', color: '#7c3aed', show: (v) => v.toFixed(1), footnote: 'mapped opportunities' },
+  ), [scoped, opps, selected, mode]);
+  const basketPending = !layerStats.some((s) => s.key === 'food-basket');
 
   const rankOpt = useMemo(() => districtRankOption(scoped, selected, mode, age, sex), [scoped, selected, mode, age, sex]);
   // The age group and sex picked above the map: they apply to the map, the district ranking and the first card.
   const filtered = age !== 'all' || sex !== 'all';
   const group = groupLabel(age, sex);
   const groupHere = summary ? (sel ? groupCount(sel, age, sex) : scoped.reduce((a, d) => a + groupCount(d, age, sex), 0)) : 0;
+  // Young women and men in the picked district (or the districts on show), for the age group picked above the map.
+  const bySex = useMemo(() => {
+    const ds = sel ? [sel] : scoped;
+    const female = ds.reduce((a, d) => a + groupCount(d, age, 'female'), 0);
+    const male = ds.reduce((a, d) => a + groupCount(d, age, 'male'), 0);
+    return { female, male, both: female + male };
+  }, [sel, scoped, age]);
+  const ageTag = age === 'all' ? '' : ` · ${AGE_GROUPS[age]}`;
   const provOpt = useMemo(() => (national ? provinceOption(national.byProvince, mode, province) : {}), [national, mode, province]);
   const ageOpt = useMemo(() => (summary ? ageOption(summary.byAge, mode) : {}), [summary, mode]);
   const sexOpt = useMemo(() => (summary ? ageSexOption(summary.sexByAge, mode) : {}), [summary, mode]);
@@ -83,6 +142,14 @@ export default function YouthPage() {
   };
 
   const scopeLabel = sel ? sel.name : province === 'all' ? 'Rwanda' : province;
+  // Province, district, age group and sex back to everything (what the map shades by stays as chosen).
+  const anyFilter = province !== 'all' || !!selected || age !== 'all' || sex !== 'all';
+  const clearFilters = () => {
+    setProvince('all');
+    select(null);
+    setAge('all');
+    setSex('all');
+  };
 
   if (error) {
     return (
@@ -116,6 +183,10 @@ export default function YouthPage() {
             <option value="">All districts</option>
             {[...scoped].sort((a, b) => a.name.localeCompare(b.name)).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
+          <button type="button" onClick={clearFilters} disabled={!anyFilter} title="Clear the province, district, age and sex filters"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-card px-3 py-2 text-sm font-medium text-ink2 shadow-card outline-none hover:border-accent hover:text-accent focus-visible:border-accent disabled:cursor-default disabled:opacity-50 disabled:hover:border-line disabled:hover:text-ink2 sm:py-1.5">
+            <FilterX size={15} aria-hidden /><span className="max-sm:sr-only">Clear filters</span>
+          </button>
         </div>
       </div>
 
@@ -127,19 +198,25 @@ export default function YouthPage() {
           <KpiCard accent loading={loading} label={`Youth 16–30 · ${scopeLabel}`} value={summary ? fmt(summary.total) : ''}
             sub={summary && national && (sel || province !== 'all') ? `${pct(summary.total, national.total)} of national youth` : 'All 30 districts'} />
         )}
-        <KpiCard loading={loading} label="Female" value={summary ? pct(summary.female, summary.total) : ''} sub={summary ? `${fmt(summary.female)} young women` : ''} />
-        <KpiCard loading={loading} label="Male" value={summary ? pct(summary.male, summary.total) : ''} sub={summary ? `${fmt(summary.male)} young men` : ''} />
+        <KpiCard loading={loading} label={`Female${ageTag} · ${scopeLabel}`} value={summary ? pct(bySex.female, bySex.both) : ''}
+          sub={summary ? `${fmt(bySex.female)} young women${age === 'all' ? '' : ` aged ${AGE_GROUPS[age]}`}` : ''} />
+        <KpiCard loading={loading} label={`Male${ageTag} · ${scopeLabel}`} value={summary ? pct(bySex.male, bySex.both) : ''}
+          sub={summary ? `${fmt(bySex.male)} young men${age === 'all' ? '' : ` aged ${AGE_GROUPS[age]}`}` : ''} />
         {labourFailed ? (
           <KpiCard loading={loading} label="Largest district" value={summary?.largest.name ?? ''} sub={summary ? `${compact(summary.largest.total)} youth` : ''} />
         ) : sel ? (
           <KpiCard loading={loading || labourLoading} label={`Youth NEET · ${sel.name}`} value={selNeet !== null ? `${selNeet.toFixed(1)}%` : '—'}
-            sub={selRank ? `${ordinal(selRank)} highest of ${districts.length} districts · LFS ${lfsYear ?? ''}` : 'No figure for this district'}
-            title="Youth not in employment, education or training, from the 2025 Labour Force Survey district table. It has no split by sex; the national female/male split is under National youth indicators." />
+            sub={neetSex
+              ? `${fmt(neetSex.female)} female · ${fmt(neetSex.male)} male${selRank ? ` · ${ordinal(selRank)} highest rate` : ''}`
+              : selRank ? `${ordinal(selRank)} highest of ${districts.length} districts · LFS ${lfsYear ?? ''}` : 'No figure for this district'}
+            footer={neetSexBar} title={NEET_NOTE} />
         ) : (
-          <KpiCard loading={loading || labourLoading} label={`Youth NEET · ${province === 'all' ? 'by district' : province}`}
-            value={byNeet[0] ? `${byNeet[0].neet.toFixed(1)}%` : '—'}
-            sub={byNeet.length ? `Highest: ${byNeet[0].name} · lowest: ${byNeet[byNeet.length - 1].name} ${byNeet[byNeet.length - 1].neet.toFixed(1)}%` : ''}
-            title="Youth not in employment, education or training, from the 2025 Labour Force Survey district table. It has no split by sex; the national female/male split is under National youth indicators." />
+          <KpiCard loading={loading || labourLoading} label={`NEET youth · ${province === 'all' ? 'Rwanda' : province}`}
+            value={neetSex ? fmt(neetSex.female + neetSex.male) : byNeet[0] ? `${byNeet[0].neet.toFixed(1)}%` : '—'}
+            sub={neetSex
+              ? `${fmt(neetSex.female)} female · ${fmt(neetSex.male)} male`
+              : byNeet.length ? `Highest: ${byNeet[0].name} · lowest: ${byNeet[byNeet.length - 1].name} ${byNeet[byNeet.length - 1].neet.toFixed(1)}%` : ''}
+            footer={neetSexBar} title={NEET_NOTE} />
         )}
       </div>
 
@@ -153,6 +230,17 @@ export default function YouthPage() {
                   options={[{ value: 'youth', label: 'Youth population' }, { value: 'neet', label: 'NEET rate' }]} />
               )}
             </div>
+            {metric === 'neet' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented label="NEET by sex" value={sex} onChange={setSex}
+                  options={[{ value: 'all', label: 'Rate (both)' }, { value: 'female', label: 'Female' }, { value: 'male', label: 'Male' }]} />
+                {neetSex && (
+                  <p className="text-xs text-muted">
+                    NEET in {scopeLabel}: <b className="text-ink">{fmt(neetSex.female)}</b> young women · <b className="text-ink">{fmt(neetSex.male)}</b> young men
+                  </p>
+                )}
+              </div>
+            )}
             {metric === 'youth' && (
               <div className="flex flex-wrap items-center gap-2">
                 <Segmented label="Age group" value={String(age)} onChange={(v) => setAge(v === 'all' ? 'all' : (Number(v) as 0 | 1 | 2))}
@@ -180,19 +268,6 @@ export default function YouthPage() {
         </div>
 
         <div className="space-y-4">
-          <ChartCard title={filtered ? `${group} per district` : 'Youth per district'}
-            subtitle={`${province === 'all' ? 'All 30 districts' : province} · click a bar to filter`} loading={loading}>
-            <EChart option={rankOpt} height={Math.max(220, scoped.length * 22 + 16)} label={`${group} per district`} onClick={pickByName} />
-          </ChartCard>
-
-          {!labourFailed && (
-            <ChartCard title="Youth NEET rate per district"
-              subtitle={`Not in employment, education or training · LFS ${lfsYear ?? ''}${province === 'all' ? '' : ` · ${province}`} · click a bar to filter`}
-              loading={loading || labourLoading}>
-              <EChart option={neetOpt} height={Math.max(220, neetRows.length * 22 + 16)} label="Youth NEET rate per district" onClick={pickByName} />
-            </ChartCard>
-          )}
-
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
             <ChartCard title="Youth by province" subtitle={province === 'all' ? 'National' : `National · ${province} share`} loading={loading}>
               <EChart option={provOpt} height={190} label="Youth population by province" />
@@ -205,6 +280,19 @@ export default function YouthPage() {
           <ChartCard title="Age group by sex" subtitle={scopeLabel} loading={loading}>
             <EChart option={sexOpt} height={240} label={`Youth by age group and sex, ${scopeLabel}`} />
           </ChartCard>
+
+          <ChartCard title={filtered ? `${group} per district` : 'Youth per district'}
+            subtitle={`${province === 'all' ? 'All 30 districts' : province} · click a bar to filter`} loading={loading}>
+            <EChart option={rankOpt} height={Math.max(220, scoped.length * 22 + 16)} label={`${group} per district`} onClick={pickByName} />
+          </ChartCard>
+
+          {!labourFailed && (
+            <ChartCard title={sex === 'female' ? 'NEET young women per district' : sex === 'male' ? 'NEET young men per district' : 'Youth NEET rate per district'}
+              subtitle={`Not in employment, education or training · LFS ${lfsYear ?? ''}${province === 'all' ? '' : ` · ${province}`} · click a bar to filter`}
+              loading={loading || labourLoading}>
+              <EChart option={neetOpt} height={Math.max(220, neetRows.length * 22 + 16)} label="Youth NEET per district" onClick={pickByName} />
+            </ChartCard>
+          )}
 
           <ChartCard title="Age mix per district" subtitle={showAllMix ? 'All districts' : 'Ten largest districts'} loading={loading}
             action={
@@ -219,7 +307,36 @@ export default function YouthPage() {
         </div>
       </div>
 
-      <NationalIndicators province={province} mode={mode} />
+      <section className="space-y-3 pt-2" aria-labelledby="district-indicators">
+        <div>
+          <h2 id="district-indicators" className="text-base font-semibold tracking-tight text-ink">District indicators</h2>
+          <p className="mt-0.5 text-[13px] text-muted">
+            Labour Force Survey {lfsYear ?? ''} district figures and the opportunities mapped on the Economic page · {province === 'all' ? 'all 30 districts' : province} · click a district to filter.
+          </p>
+        </div>
+
+        <div className="grid gap-4 lg:grid-cols-2">
+          {!labourFailed && (
+            <ChartCard title="Labour market"
+              subtitle={`LFS ${lfsYear ?? ''} · everyone aged 16+, not only youth`}
+              loading={loading || labourLoading}
+              action={<Segmented label="Labour measure" value={labourMeasure} onChange={setLabourMeasure}
+                options={[{ value: 'unemployment', label: 'Unemployment' }, { value: 'participation', label: 'Participation' }, { value: 'earnings', label: 'Median pay' }]} />}>
+              {labourOpt.count ? (
+                <EChart option={labourOpt.option} height={Math.max(220, labourOpt.count * 22 + 16)} label="Labour market indicator per district" onClick={pickByName} />
+              ) : (
+                <p className="py-6 text-center text-sm text-muted">No labour figures for these districts.</p>
+              )}
+            </ChartCard>
+          )}
+
+          <ChartCard title="Opportunities per 1,000 youth"
+            subtitle={`Mapped on the Economic page${basketPending ? ' (food basket sites still loading)' : ''} · mapping is uneven, so a low figure can mean few records, not few opportunities`}
+            loading={loading || oppsLoading}>
+            <EChart option={oppsOpt} height={Math.max(220, scoped.length * 22 + 16)} label="Mapped opportunities per 1,000 youth per district" onClick={pickByName} />
+          </ChartCard>
+        </div>
+      </section>
     </div>
   );
 }

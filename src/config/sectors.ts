@@ -33,7 +33,7 @@ export interface LayerDef {
    * A layer of a feature service (`service` defaults to Youth_Opportunities), or the food basket sites,
    * which the page turns into points from the FoodBasketSitesJoined service.
    */
-  source: { kind: 'service'; id: number; service?: string } | { kind: 'foodBasket' };
+  source: { kind: 'service'; id: number; service?: string } | { kind: 'foodBasket' } | { kind: 'flagship' };
   nameField: string | null;
   popupFields: PopupField[];
   /** Records left out everywhere (counts, map, charts), e.g. closed mines. Plain SQL over the layer's own fields. */
@@ -45,6 +45,10 @@ export interface LayerDef {
    * district name field), or 'point' (no admin fields at all: placed by its coordinates).
    */
   districtJoin?: 'id' | 'name' | 'point';
+  /** For layers placed by location: read the position from longitude/latitude fields (default) or the geometry itself. */
+  pointsFrom?: 'fields' | 'geometry';
+  /** Areas rather than points: drawn as filled outlines with a marker at their centre, never clustered. */
+  shape?: 'polygon';
   /** Starts switched off inside its category (one click shows it). */
   defaultHidden?: boolean;
 }
@@ -64,8 +68,7 @@ export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
 
 /** Sectors in the Mini Youth Request sheet with no published layer yet. */
 export const PENDING_SECTORS = [
-  'Agriculture: cooperatives, wetlands, flagship projects, YAF',
-  'Special economic zones (SEZ)',
+  'Agriculture: cooperatives, wetlands, YAF',
   'SACCOs & MFIs',
   'Skills & Education: other secondary schools, VTCs',
   'ICT & digital',
@@ -90,7 +93,17 @@ export const EXTRA_SERVICES = {
   mining: `${HOSTED}/RW_Mining_Register_Admin/FeatureServer`,
   healthCentres: `${HOSTED}/HealthCenters/FeatureServer`,
   healthPosts: `${HOSTED}/HealthPosts/FeatureServer`,
+  /** Private clinics (layer 2) and district hospitals (layer 5); the proxy opens no other layer of this service. */
+  healthDetect: '/api/portal/srv/rest/services/Detect_Mining/FeatureServer',
   foodBasket: `${HOSTED}/FoodBasketSitesJoined/FeatureServer`,
+  /** Youth agriculture flagship sites: table 27, no coordinates (placed by sector or district). */
+  flagships: `${HOSTED}/agriculture_flagship_project/FeatureServer`,
+  /** Coffee washing stations (MINICOM / OCIR surveys); positions in the geometry only, some rows without a district. */
+  coffee: `${HOSTED}/Coffee_Washing_Stations/FeatureServer`,
+  /** Markets (320 points; coordinates rounded to 0.01°, province/district names only). */
+  markets: `${HOSTED}/markets/FeatureServer`,
+  /** Industrial parks and special economic zones (MINICOM): 11 outlines, layer 10, district names only. */
+  industrialParks: `${HOSTED}/Industrial_parks/FeatureServer`,
   /** Village outlines with their names and codes: the source of every area below district level. */
   boundaries: `${HOSTED}/Rwanda_Village_to_Province_Administrative_Boundaries/FeatureServer`,
   /** TVET schools (layer 2, filtered) and universities (layer 4); published outside Hosted/. */
@@ -108,13 +121,25 @@ export const LAYERS: LayerDef[] = [
   // Trade & Commerce
   { key: 'trade-centres', sector: 'trade', title: 'Trade centres', source: svc(15), nameField: 'tradename',
     popupFields: [...WHERE, { field: 'tradecat', label: 'Type' }, { field: 'covered', label: 'Covered' }, { field: 'paved', label: 'Paved' }] },
-  { key: 'shopping-centres', sector: 'trade', title: 'Shopping centres & markets', source: svc(14), nameField: 'bld_name',
+  { key: 'shopping-centres', sector: 'trade', title: 'Shopping centres', source: svc(14), nameField: 'bld_name',
     popupFields: [...WHERE, { field: 'public_private', label: 'Ownership' }] },
+  // Markets: names only for province and district, so placed by location.
+  { key: 'markets', sector: 'trade', title: 'Markets', source: svc(0, EXTRA_SERVICES.markets), nameField: 'market', districtJoin: 'point',
+    popupFields: [{ field: 'admin1', label: 'Province' }, { field: 'admin2', label: 'District' }] },
   { key: 'petrol-stations', sector: 'trade', title: 'Petrol stations', source: svc(12), nameField: 'name', popupFields: WHERE },
 
   // Industry & Manufacturing. Bralirwa selling points start hidden: 6,501 points would swamp the rest.
   { key: 'bralirwa', sector: 'industry', title: 'Bralirwa selling points', source: svc(2), nameField: null, defaultHidden: true,
     popupFields: [...WHERE, { field: 'territory', label: 'Territory' }] },
+  // Industrial parks and special economic zones: areas, tied to districts by name.
+  { key: 'industrial-parks', sector: 'industry', title: 'Industrial parks & SEZs', source: svc(10, EXTRA_SERVICES.industrialParks), nameField: 'name',
+    districtJoin: 'name', shape: 'polygon',
+    popupFields: [
+      { field: 'detail_lu2', label: 'Type' },
+      { field: 'area_ha', label: 'Area (ha)' },
+      { field: 'district', label: 'District' },
+      { field: 'source', label: 'Source' },
+    ] },
   { key: 'fda-industries', sector: 'industry', title: 'Food & beverage industries (FDA)', source: svc(4), nameField: 'company_name', districtJoin: 'name', nameDepth: 'village',
     popupFields: [
       { field: 'category', label: 'Category' },
@@ -151,11 +176,41 @@ export const LAYERS: LayerDef[] = [
       { field: 'crops_b', label: 'Season B crops' },
       { field: 'crops_c', label: 'Season C crops' },
     ] },
+  // Coffee washing stations: placed by location (8 of 207 have no district name; positions are in the geometry only).
+  { key: 'coffee-washing', sector: 'agriculture', title: 'Coffee washing stations', source: svc(0, EXTRA_SERVICES.coffee), nameField: 'name',
+    districtJoin: 'point', pointsFrom: 'geometry',
+    popupFields: [
+      { field: 'status', label: 'Status' },
+      { field: 'coffee_var', label: 'Coffee variety' },
+      { field: 'water_sour', label: 'Water source' },
+      { field: 'capture', label: 'Surveyed' },
+      ...WHERE,
+      { field: 'cell', label: 'Cell' },
+    ] },
+  // Youth agriculture flagship sites: a table without coordinates, mapped at the centre of each site's sector or district.
+  { key: 'flagships', sector: 'agriculture', title: 'Youth agri flagship sites', source: { kind: 'flagship' }, nameField: 'site_name',
+    popupFields: [
+      { field: 'project', label: 'Project' },
+      { field: 'site_type', label: 'Site type' },
+      { field: 'activity', label: 'Commodity / activity' },
+      { field: 'capacity', label: 'Capacity' },
+      { field: 'area_ha', label: 'Area (ha)' },
+      { field: 'implementer', label: 'Implementer / youth group' },
+      { field: 'youth_jobs', label: 'Youth members / jobs' },
+      { field: 'status', label: 'Status' },
+      { field: 'location', label: 'Location' },
+      { field: 'notes', label: 'Notes' },
+    ] },
 
   // Health
   { key: 'health-centres', sector: 'health', title: 'Health centres', source: svc(1, EXTRA_SERVICES.healthCentres), nameField: 'facility_name',
     popupFields: [{ field: 'type', label: 'Type' }, ...WHERE] },
   { key: 'health-posts', sector: 'health', title: 'Health posts', source: svc(1, EXTRA_SERVICES.healthPosts), nameField: 'facility_name',
+    popupFields: [{ field: 'type', label: 'Type' }, ...WHERE] },
+  // Hospitals and clinics: from the Detect_Mining service, which carries admin codes; its risk fields are not shown.
+  { key: 'hospitals', sector: 'health', title: 'District hospitals', source: svc(5, EXTRA_SERVICES.healthDetect), nameField: 'facility_name',
+    popupFields: [{ field: 'type', label: 'Type' }, ...WHERE] },
+  { key: 'clinics', sector: 'health', title: 'Private clinics', source: svc(2, EXTRA_SERVICES.healthDetect), nameField: 'facility_name',
     popupFields: [{ field: 'type', label: 'Type' }, ...WHERE] },
 
   // Skills & Education (Education_Facilities). Layer 2 holds every secondary school: TVET schools only.
@@ -198,11 +253,20 @@ export const sectorLabel = (id: SectorId) => SECTORS.find((s) => s.id === id)?.l
  * Fields whose raw values are inconsistent in the source data (`nO`, `?`, blanks) and are
  * shown through a normalising Arcade expression instead (spec §12).
  */
-const NORMALISED_YES_NO: Record<string, string[]> = { 'trade-centres': ['covered', 'paved'] };
-
 const yesNoExpression = (field: string) =>
   `var v = Lower(Trim(DefaultValue($feature.${field}, ''))); ` +
   `IIf(v == 'yes', 'Yes', IIf(v == 'no', 'No', 'Not recorded'))`;
+
+/** Coffee washing station status, spelt several ways ("Underconstructio", "Fonctional", blanks). */
+const stationStatusExpression = (field: string) =>
+  `var v = Lower(Trim(DefaultValue($feature.${field}, ''))); ` +
+  `When(Find('constru', v) > -1, 'Under construction', Find('nctional', v) > -1, 'Functional', v == '', 'Not recorded', Proper(v))`;
+
+/** Per layer: field -> Arcade expression that shows it consistently. */
+const NORMALISED: Record<string, Record<string, (field: string) => string>> = {
+  'trade-centres': { covered: yesNoExpression, paved: yesNoExpression },
+  'coffee-washing': { status: stationStatusExpression },
+};
 
 export interface PopupSpec {
   title: string;
@@ -213,14 +277,15 @@ export interface PopupSpec {
 
 /** Plain description of a layer's popup; the map turns it into a PopupTemplate. */
 export function popupSpec(def: LayerDef): PopupSpec {
-  const normalised = new Set(NORMALISED_YES_NO[def.key] ?? []);
+  const exprs = NORMALISED[def.key] ?? {};
+  const normalised = new Set(Object.keys(exprs));
   return {
     title: def.nameField ? `{${def.nameField}}` : def.title,
     fieldInfos: def.popupFields.map((f) => ({ fieldName: normalised.has(f.field) ? `expression/${f.field}` : f.field, label: f.label })),
     expressionInfos: [...normalised].map((f) => ({
       name: f,
       title: def.popupFields.find((p) => p.field === f)?.label ?? f,
-      expression: yesNoExpression(f),
+      expression: exprs[f](f),
     })),
     outFields: [...def.popupFields.map((f) => f.field), ...(def.nameField ? [def.nameField] : []), ...((def.districtJoin ?? 'id') === 'id' ? ['district_id'] : [])],
   };
