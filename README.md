@@ -45,9 +45,10 @@ Behind HTTPS in production, the session cookie is marked `Secure` automatically.
 
 ### Deploy on Vercel
 
-`vercel.json` and `api/[...path].mjs` are set up for it: Vercel builds the app into `dist/` and serves it, and the
+`vercel.json` and `api/handler.mjs` are set up for it: Vercel builds the app into `dist/` and serves it, and the
 function in `api/` runs the same access code as `npm start` (sign-in, session, the allowlisted proxy). Sessions live
-in the encrypted cookie, so any function instance can answer any request.
+in the encrypted cookie, so any function instance can answer any request. `vercel.json` forwards every `/api/...`
+request to that one function (`/api/handler?__path=...`), which rebuilds the original address before handling it.
 
 1. Import the repository in Vercel. The settings come from `vercel.json`, so leave them as they are.
 2. Under **Settings → Environment Variables**, add `SESSION_SECRET` (a new random value, `openssl rand -base64 32`),

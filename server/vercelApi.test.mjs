@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { createAccessMiddleware } from './access.mjs';
-import { createApiHandler } from '../api/[...path].mjs';
+import { createApiHandler, originalUrl } from '../api/handler.mjs';
 
 const SECRET = { SESSION_SECRET: 'a-test-secret-that-is-long-enough-1234' };
 
@@ -31,7 +31,44 @@ function fakeReq({ method = 'GET', url, body = '', headers = {} }) {
 
 const json = (data) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
 
+describe('originalUrl (vercel.json rewrites /api/<path> to /api/handler?__path=<path>)', () => {
+  it('rebuilds the path the browser asked for', () => {
+    expect(originalUrl('/api/handler?__path=auth%2Flogin')).toBe('/api/auth/login');
+    expect(originalUrl('/api/handler?__path=auth/session')).toBe('/api/auth/session');
+  });
+
+  it('keeps the request\'s own query string, without the routing parameter', () => {
+    expect(originalUrl('/api/handler?where=1%3D1&__path=portal/srv/rest/services/Hosted/youth_district/FeatureServer/5/query&f=json'))
+      .toBe('/api/portal/srv/rest/services/Hosted/youth_district/FeatureServer/5/query?where=1%3D1&f=json');
+  });
+
+  it('leaves a URL that was not rewritten alone', () => {
+    expect(originalUrl('/api/auth/login')).toBe('/api/auth/login');
+    expect(originalUrl('/api/handler')).toBe('/api/handler');
+  });
+
+  it('cannot be used to climb out of /api: the access code still refuses ".."', async () => {
+    process.env.SESSION_SECRET = SECRET.SESSION_SECRET;
+    const handler = createApiHandler({ access: createAccessMiddleware({ fetchImpl: async () => json({}) }), env: SECRET });
+    const res = fakeRes();
+    await handler(fakeReq({ url: '/api/handler?__path=portal/srv/rest/services/../../admin&f=json', headers: { cookie: 'yeom_session=x' } }), res);
+    expect([401, 403]).toContain(res.statusCode);
+  });
+});
+
 describe('Vercel /api function', () => {
+  it('signs in through the rewritten URL', async () => {
+    process.env.SESSION_SECRET = SECRET.SESSION_SECRET;
+    const fetchImpl = async (url) => (String(url).includes('generateToken')
+      ? json({ token: 'TKN', expires: Date.now() + 3_600_000 })
+      : json({ username: 'u', fullName: 'User' }));
+    const handler = createApiHandler({ access: createAccessMiddleware({ fetchImpl }), env: SECRET });
+    const res = fakeRes();
+    await handler(fakeReq({ method: 'POST', url: '/api/handler?__path=auth/login', body: JSON.stringify({ username: 'u', password: 'p' }) }), res);
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toMatchObject({ authenticated: true });
+  });
+
   it('explains a missing SESSION_SECRET instead of crashing', async () => {
     const handler = createApiHandler({ access: createAccessMiddleware(), env: {} });
     const res = fakeRes();
