@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { coopsInArea, type CoopSet } from '../data/cooperatives';
 import { useSearchParams } from 'react-router-dom';
 import { LAYERS, layerPath, layerWhere, needsSpatial, type WhereContext } from '../config/sectors';
 import { isAreaCode, unitsFromVillages, type Area, type DistrictUnits } from '../data/area';
@@ -84,9 +85,21 @@ export function basketInArea(fb: FoodBasket | null, area: Area | null) {
  * Outline, per-layer counts and location filters for an area below district level. Province and district
  * counts come from the per-district statistics already loaded, so they need nothing here.
  */
-export function useAreaData(area: Area | null, ctx: WhereContext, foodBasket: FoodBasket | null, flagships: FlagshipSet | null = null): AreaData {
+export function useAreaData(
+  area: Area | null, ctx: WhereContext, foodBasket: FoodBasket | null, flagships: FlagshipSet | null = null, cooperatives: CoopSet | null = null,
+): AreaData {
   const [data, setData] = useState<AreaData & { code: string | null }>({ ...EMPTY, code: null });
   const code = area && area.level !== 'province' && area.level !== 'district' ? area.code : null;
+  // Cooperatives in the area, worked out in the browser (by sector code, or by position inside a cell or village).
+  const ready = !!code && data.code === code && !data.loading;
+  const coopsHere = useMemo(
+    () => (ready && cooperatives ? coopsInArea(cooperatives.coops, area, data.rings) : null),
+    [ready, cooperatives, area, data.rings],
+  );
+  const spatialIds = useMemo(() => {
+    if (!coopsHere || !area || (area.level !== 'cell' && area.level !== 'village')) return data.spatialIds;
+    return new Map(data.spatialIds).set('cooperatives', coopsHere.map((c) => c.id));
+  }, [coopsHere, area, data.spatialIds]);
 
   useEffect(() => {
     if (!code || !area) {
@@ -120,8 +133,9 @@ export function useAreaData(area: Area | null, ctx: WhereContext, foodBasket: Fo
   }, [code, ctx.names, ctx.pointIds]);
 
   if (!code || data.code !== code) return code ? { ...EMPTY, loading: true } : EMPTY;
-  const basket = data.counts
+  const counts = data.counts
     ? new Map(data.counts).set('food-basket', basketInArea(foodBasket, area).length).set('flagships', flagshipsInArea(flagships?.sites ?? [], area).length)
     : null;
-  return { ...data, counts: basket };
+  if (counts && coopsHere) counts.set('cooperatives', coopsHere.length);
+  return { ...data, counts, spatialIds };
 }

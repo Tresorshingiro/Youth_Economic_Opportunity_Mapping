@@ -274,7 +274,7 @@ describe('food basket, health and mining services', () => {
   it('forwards queries to the food basket, health, mining and village boundary layers', async () => {
     const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
-    for (const path of ['FoodBasketSitesJoined/FeatureServer/0', 'HealthPosts/FeatureServer/1', 'HealthCenters/FeatureServer/1', 'RW_Mining_Register_Admin/FeatureServer/1', 'Rwanda_Village_to_Province_Administrative_Boundaries/FeatureServer/53', 'District_Labour_Force_Indicators_2025/FeatureServer/2']) {
+    for (const path of ['FoodBasketSitesJoined/FeatureServer/0', 'HealthPosts/FeatureServer/1', 'HealthCenters/FeatureServer/1', 'RW_Mining_Register_Admin/FeatureServer/1', 'Rwanda_Village_to_Province_Administrative_Boundaries/FeatureServer/53', 'District_Labour_Force_Indicators_2025/FeatureServer/2', 'Rwanda_Districts_Population_From_NISR/FeatureServer/2']) {
       const { res } = await call(mw, fakeReq({ url: `${HOSTED}/${path}/query?where=1%3D1&f=json`, headers: { cookie } }));
       expect(res.statusCode, path).toBe(200);
     }
@@ -294,7 +294,7 @@ describe('food basket, health and mining services', () => {
   it('forwards queries to the agriculture flagship table, the coffee washing stations, the markets and the industrial parks', async () => {
     const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
-    for (const path of ['agriculture_flagship_project/FeatureServer/29', 'Coffee_Washing_Stations/FeatureServer/0', 'markets/FeatureServer/0', 'Industrial_parks/FeatureServer/10']) {
+    for (const path of ['agriculture_flagship_project/FeatureServer/29', 'Agriculture_Cooperatives/FeatureServer/0','Coffee_Washing_Stations/FeatureServer/0', 'markets/FeatureServer/0', 'Industrial_parks/FeatureServer/10']) {
       const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${path}/query?where=1%3D1&f=json`, headers: { cookie } }));
       expect(res.statusCode, path).toBe(200);
     }

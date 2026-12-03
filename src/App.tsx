@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useLayoutEffect } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { RequireAuth } from './auth';
 import TopBar from './components/TopBar';
 import LoginPage from './pages/LoginPage';
@@ -8,9 +8,24 @@ import LoginPage from './pages/LoginPage';
 const YouthPage = lazy(() => import('./pages/YouthPage'));
 const EconomyPage = lazy(() => import('./pages/EconomyPage'));
 
+/**
+ * A new page opens at its top. Only a change of page counts: a filter in the query string (?district=52) keeps
+ * the scroll, and Back/Forward leave it to the browser, which returns to where the reader was.
+ */
+export function ScrollToTop() {
+  const { pathname } = useLocation();
+  const nav = useNavigationType();
+  useLayoutEffect(() => {
+    if (nav !== 'POP') window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+  return null;
+}
+
 function Shell() {
   return (
     <RequireAuth>
+      <ScrollToTop />
       <div className="flex min-h-full flex-col">
         <TopBar />
         <main className="mx-auto w-full max-w-[1600px] flex-1 px-3 py-4 sm:px-4 sm:py-5 lg:px-6">

@@ -77,6 +77,8 @@ export interface NeetRow {
   province: string;
   neet: number;
   unemployment: number | null;
+  /** Whether unemployment is the youth rate (NISR) rather than everyone 16+ (LFS). */
+  unemploymentYouth?: boolean;
   earnings: number | null;
   /** NEET youth by sex (interim figures from the youth layer), or null. */
   bySex?: { female: number; male: number } | null;
@@ -107,7 +109,7 @@ export function neetRankOption(rows: NeetRow[], selected: string | null, mode: M
           (d.bySex
             ? tipRow(SEX_COLORS[mode].female, 'NEET young women', fmt(d.bySex.female)) + tipRow(SEX_COLORS[mode].male, 'NEET young men', fmt(d.bySex.male))
             : '') +
-          (d.unemployment !== null ? tipRow(t.c.muted, 'Unemployment (16+)', `${d.unemployment.toFixed(1)}%`) : '') +
+          (d.unemployment !== null ? tipRow(t.c.muted, d.unemploymentYouth ? 'Youth unemployment' : 'Unemployment (16+)', `${d.unemployment.toFixed(1)}%`) : '') +
           (d.earnings !== null ? tipRow(t.c.muted, 'Median monthly earnings', `${fmt(d.earnings)} RWF`) : '') +
           `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(d.province)}${year ? ` · LFS ${year}` : ''} · click to filter</div>`;
       },
@@ -126,6 +128,64 @@ export function neetRankOption(rows: NeetRow[], selected: string | null, mode: M
       })),
       label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => show(p.value) },
     }],
+  };
+}
+
+/** Education levels, lowest to highest: one teal hue, light to dark (brighter for more education in dark mode). */
+export const EDUCATION_COLORS = {
+  light: ['#99f6e4', '#2dd4bf', '#14b8a6', '#0f766e', '#134e4a'],
+  dark: ['#134e4a', '#0f766e', '#14b8a6', '#2dd4bf', '#99f6e4'],
+} as const;
+
+export interface EducationRow {
+  id: string;
+  name: string;
+  province: string;
+  /** People per level, lowest first (EDUCATION_LEVELS' order), and their total. */
+  counts: number[];
+  total: number;
+}
+
+/**
+ * Highest level completed per district, as shares of 100%, ranked by the share who completed upper secondary or
+ * more. The picked district stays strong.
+ */
+export function educationOption(rows: EducationRow[], levels: readonly string[], selected: string | null, mode: Mode): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const share = (d: EducationRow, i: number) => (d.total ? (d.counts[i] / d.total) * 100 : 0);
+  const upper = (d: EducationRow) => share(d, 3) + share(d, 4);
+  const sorted = rows.filter((d) => d.total > 0).sort((a, b) => upper(b) - upper(a) || a.name.localeCompare(b.name));
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 12, top: 30, bottom: 4, containLabel: true },
+    legend: { ...t.legend, top: 0, left: 0 },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'axis',
+      axisPointer: t.axisPointer,
+      formatter: (ps: { dataIndex: number }[]) => {
+        const d = sorted[ps[0].dataIndex];
+        return tipTitle(d.name) +
+          levels.map((l, i) => tipRow(EDUCATION_COLORS[mode][i], l, `${share(d, i).toFixed(1)}% · ${fmt(d.counts[i])}`)).join('') +
+          `<div style="color:${t.c.muted};margin-top:4px">Upper secondary or more: ${upper(d).toFixed(1)}%</div>` +
+          `<div style="color:${t.c.muted}">${escapeHtml(d.province)} · ${fmt(d.total)} people · click to filter</div>`;
+      },
+    },
+    xAxis: { type: 'value', max: 100, ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => `${v}%` } },
+    yAxis: {
+      type: 'category', inverse: true, data: sorted.map((d) => d.name), ...t.axis,
+      axisLabel: { ...t.axis.axisLabel, color: t.c.ink2, fontWeight: (v: string) => (sorted.find((d) => d.id === selected)?.name === v ? 600 : 400) },
+    },
+    series: levels.map((l, i) => ({
+      type: 'bar',
+      name: l,
+      stack: 'education',
+      barMaxWidth: 14,
+      cursor: 'pointer',
+      data: sorted.map((d) => ({ value: share(d, i), itemStyle: { opacity: selected === null || d.id === selected ? 1 : 0.4 } })),
+      // A thin card-coloured gap between levels keeps neighbouring steps apart.
+      itemStyle: { color: EDUCATION_COLORS[mode][i], borderColor: t.c.card, borderWidth: 1, borderRadius: i === levels.length - 1 ? [0, 4, 4, 0] : 0 },
+    })),
   };
 }
 

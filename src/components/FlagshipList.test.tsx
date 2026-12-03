@@ -18,18 +18,22 @@ const SEEDS = [
 ];
 
 describe('FlagshipList', () => {
-  it('shows one row per project, says what its sites share once, and lists each site as a place', () => {
+  it('shows one card per project, says what its sites share once, and lists each site as a place', () => {
     const pick = vi.fn();
-    render(<FlagshipList sites={PIGS} unlocated={SEEDS} onPickDistrict={pick} />);
-    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    const { container } = render(<FlagshipList sites={PIGS} unlocated={SEEDS} onPickDistrict={pick} />);
+    expect(container.querySelectorAll('h4')).toHaveLength(2);
     expect(screen.getAllByText(/Pigs \(meat and breeding\)/)).toHaveLength(1);
-    expect(screen.getAllByText('Planned')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: /Huye/ }));
     expect(pick).toHaveBeenCalledWith('41');
     // The seed hubs differ by crop: the crop goes on each chip.
     expect(screen.getByText('· Potato seed')).toBeInTheDocument();
     expect(screen.getAllByText('To be located')).toHaveLength(2);
-    expect(screen.getByText(/2 projects · 3 sites on the map · 2 to be located/)).toBeInTheDocument();
+  });
+
+  it('sums the projects up: sites on the map, and how far they are', () => {
+    render(<FlagshipList sites={PIGS} unlocated={SEEDS} onPickDistrict={() => undefined} />);
+    expect(screen.getByText('2 to be located')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Site status: 3 planned, 2 not recorded' })).toBeInTheDocument();
   });
 
   it('never lists a site twice', () => {

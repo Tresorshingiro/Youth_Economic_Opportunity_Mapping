@@ -10,11 +10,13 @@ import {
   fetchFoodBasketRows,
   fetchPointGeometries,
   fetchSectorCode,
+  fetchSectorCodes,
   queryAll,
   type FoodBasket,
 } from '../lib/api';
 import { districtOfPoint, type DistrictShape } from '../lib/pointInPolygon';
 import { buildFoodBasket } from '../data/foodBasket';
+import { COOP_FIELDS, buildCoopSet, coopsByDistrict, parseCooperatives, sectorKey, type CoopSet } from '../data/cooperatives';
 import { FLAGSHIP_FIELDS, FLAGSHIP_TABLE, flagshipsByDistrict, parseFlagships, placeFlagships, sectorLookupKey, sectorLookups, type FlagshipSet } from '../data/flagships';
 
 /** Layer key -> district id -> object ids, for layers placed by location. */
@@ -28,6 +30,7 @@ interface ServiceResult {
 let statsCache: Promise<ServiceResult> | null = null;
 let basketCache: Promise<FoodBasket> | null = null;
 let flagshipCache: Promise<FlagshipSet> | null = null;
+let coopCache: Promise<CoopSet> | null = null;
 let shapesCache: Promise<DistrictShape[]> | null = null;
 /** District outlines, fetched once for every layer that is placed by location. */
 const shapes = () => {
@@ -69,6 +72,20 @@ async function loadFlagships(): Promise<FlagshipSet> {
   }));
   const sectors = new Map(found.filter((x) => x !== null));
   return placeFlagships(sites, sectors, new Map(districts.map((d) => [d.id, d.rings])));
+}
+
+/** Agriculture cooperatives: a few hundred rows, cleaned and placed in the browser (see data/cooperatives.ts). */
+async function loadCooperatives(): Promise<CoopSet> {
+  const [rows, districts, codes] = await Promise.all([
+    queryAll(`${EXTRA_SERVICES.cooperatives}/0`, '1=1', COOP_FIELDS),
+    shapes(),
+    // Without sector codes the cooperatives still count per district; only the sector filter misses them.
+    fetchSectorCodes(sectorKey).catch((e) => {
+      if (e instanceof AuthExpiredError) throw e;
+      return new Map<string, string>();
+    }),
+  ]);
+  return buildCoopSet(parseCooperatives(rows, districts, codes));
 }
 
 const urlOf = (def: LayerDef) => layerPath(def);
@@ -136,10 +153,13 @@ function basketStats(fb: FoodBasket): LayerStats {
  * food basket sites (about 13,000 rows) load independently: the page is ready as soon as the
  * counts are in, and the food basket joins when its download finishes.
  */
-export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; foodBasket: FoodBasket | null; flagships: FlagshipSet | null; loading: boolean } {
+export function useLayerStats(): {
+  stats: LayerStats[]; pointIds: PointIds; foodBasket: FoodBasket | null; flagships: FlagshipSet | null; cooperatives: CoopSet | null; loading: boolean;
+} {
   const [service, setService] = useState<ServiceResult>({ stats: [], pointIds: new Map() });
   const [basket, setBasket] = useState<{ fb: FoodBasket; stats: LayerStats } | { failed: true } | null>(null);
   const [flag, setFlag] = useState<FlagshipSet | 'failed' | null>(null);
+  const [coop, setCoop] = useState<CoopSet | 'failed' | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -164,6 +184,11 @@ export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; food
       flagshipCache.catch(() => (flagshipCache = null));
     }
     flagshipCache.then((f) => live && setFlag(f)).catch(() => live && setFlag('failed'));
+    if (!coopCache) {
+      coopCache = loadCooperatives();
+      coopCache.catch(() => (coopCache = null));
+    }
+    coopCache.then((c) => live && setCoop(c)).catch(() => live && setCoop('failed'));
     return () => {
       live = false;
     };
@@ -174,5 +199,7 @@ export function useLayerStats(): { stats: LayerStats[]; pointIds: PointIds; food
     basket === null ? [] : 'fb' in basket ? [basket.stats] : [{ key: 'food-basket', status: 'failed', byDistrict: new Map() }];
   const flagships = flag && flag !== 'failed' ? flag : null;
   const flagStats: LayerStats[] = flag === null ? [] : [{ key: 'flagships', status: flag === 'failed' ? 'failed' : 'ok', byDistrict: flagships ? flagshipsByDistrict(flagships.sites) : new Map() }];
-  return { stats: [...service.stats, ...extra, ...flagStats], pointIds: service.pointIds, foodBasket, flagships, loading };
+  const cooperatives = coop && coop !== 'failed' ? coop : null;
+  const coopStats: LayerStats[] = coop === null ? [] : [{ key: 'cooperatives', status: coop === 'failed' ? 'failed' : 'ok', byDistrict: cooperatives ? coopsByDistrict(cooperatives.coops) : new Map() }];
+  return { stats: [...service.stats, ...extra, ...flagStats, ...coopStats], pointIds: service.pointIds, foodBasket, flagships, cooperatives, loading };
 }

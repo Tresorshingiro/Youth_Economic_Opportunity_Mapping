@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './auth';
 import { ThemeProvider } from './theme';
-import { AppRoutes } from './App';
+import { AppRoutes, ScrollToTop } from './App';
 
 // The map pages pull in @arcgis/core; the shell is what is under test here.
 vi.mock('./pages/YouthPage', () => ({ default: () => <div>Youth page body</div> }));
@@ -72,5 +72,30 @@ describe('App shell', () => {
     session(true);
     renderAt('/');
     expect(await screen.findByText('Youth page body')).toBeInTheDocument();
+  });
+});
+
+describe('ScrollToTop', () => {
+  function Nav() {
+    const go = useNavigate();
+    return (
+      <>
+        <button onClick={() => go('/economy')}>page</button>
+        <button onClick={() => go('/economy?district=52')}>filter</button>
+        <button onClick={() => go(-1)}>back</button>
+      </>
+    );
+  }
+
+  it('opens a new page at its top, but keeps the scroll for a filter change and for Back', async () => {
+    const scroll = vi.fn();
+    vi.stubGlobal('scrollTo', scroll);
+    render(<MemoryRouter initialEntries={['/youth']}><ScrollToTop /><Nav /></MemoryRouter>);
+    scroll.mockClear();
+    await userEvent.click(screen.getByText('page'));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByText('filter'));
+    await userEvent.click(screen.getByText('back'));
+    expect(scroll).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
-import { LAYERS, SECTORS, type SectorId } from '../config/sectors';
+import { LAYERS, SECTORS, type LayerDef, type SectorId } from '../config/sectors';
+import type { LayerStyle } from './layerStyle';
 import { defaultFilter, isDefault, onlySector, sectorState, toggleLayer, toggleSector, type SectorFilter } from '../data/sectorFilter';
 import { compact, fmt } from '../lib/format';
 import { SECTOR_COLORS, type Mode } from '../theme';
@@ -20,6 +21,23 @@ interface Props {
   onClustered: (v: boolean) => void;
   showDistricts: boolean;
   onShowDistricts: (v: boolean) => void;
+  /** In a category's own tab: each layer's colour and marker shape (the legend then lists the layers open). */
+  styleOf?: (def: LayerDef) => LayerStyle;
+}
+
+/** A layer's marker as the map draws it, filled when on and outlined when off. */
+function Marker({ style, on }: { style: LayerStyle; on: boolean }) {
+  const fill = on ? style.color : 'none';
+  const common = { fill, stroke: style.color, strokeWidth: 1.6 };
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden className="shrink-0">
+      {style.shape === 'square' && <rect x="2" y="2" width="8" height="8" {...common} />}
+      {style.shape === 'diamond' && <path d="M6 1 L11 6 L6 11 L1 6 Z" {...common} />}
+      {style.shape === 'triangle' && <path d="M6 1.5 L11 10.5 L1 10.5 Z" {...common} />}
+      {style.shape === 'star' && <path d="M6 0.8 L7.4 4.4 L11.3 4.5 L8.3 6.9 L9.4 10.7 L6 8.5 L2.6 10.7 L3.7 6.9 L0.7 4.5 L4.6 4.4 Z" {...common} />}
+      {style.shape === 'circle' && <circle cx="6" cy="6" r="4.2" {...common} />}
+    </svg>
+  );
 }
 
 /** A swatch that is the check box: filled when on, half-filled when partly on, a ring when off. */
@@ -43,7 +61,9 @@ function Swatch({ state, color, small = false }: { state: 'on' | 'partly' | 'off
 export default function EconomyFilterPanel(p: Props) {
   // Folded at first, so the map shows in full; one click opens the legend and its filters.
   const [open, setOpen] = useState(false);
-  const [expanded, setExpanded] = useState<SectorId | null>(null);
+  // A category tab colours by layer: its category starts opened, so the legend explains every colour on the map.
+  const [expanded, setExpanded] = useState<SectorId | null>(() =>
+    p.styleOf ? SECTORS.find((s) => sectorState(p.filter, s.id) !== 'off')?.id ?? null : null);
 
   return (
     <div className="w-[min(248px,calc(100vw-5.5rem))] overflow-hidden rounded-xl border border-line bg-card text-ink2 shadow-[0_8px_24px_rgba(15,23,42,0.18)]">
@@ -100,7 +120,7 @@ export default function EconomyFilterPanel(p: Props) {
                           <li key={l.key}>
                             <button type="button" role="checkbox" aria-checked={on} onClick={() => p.onChange(toggleLayer(p.filter, l.key))}
                               className={`flex w-full items-center gap-2 rounded-md px-1.5 py-[3px] text-left text-[11px] hover:bg-surface ${on ? 'text-ink2' : 'text-muted'}`}>
-                              <Swatch state={on ? 'on' : 'off'} color={color} small />
+                              {p.styleOf ? <Marker style={p.styleOf(l)} on={on} /> : <Swatch state={on ? 'on' : 'off'} color={color} small />}
                               <span className={`flex-1 truncate ${on ? '' : 'line-through decoration-1'}`}>{l.title}</span>
                               <span className="tabular text-[10.5px] text-muted">{compact(p.layerCounts.get(l.key) ?? 0)}</span>
                             </button>

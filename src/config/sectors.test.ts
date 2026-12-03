@@ -104,8 +104,8 @@ describe('popupSpec (review #8)', () => {
 });
 
 describe('SECTORS', () => {
-  it('turns every category on by default, with Mining its own', () => {
-    expect(SECTORS.filter((s) => !s.defaultOn)).toEqual([]);
+  it('turns every category on by default except Agriculture (rural-weighted), with Mining its own', () => {
+    expect(SECTORS.filter((s) => !s.defaultOn).map((s) => s.id)).toEqual(['agriculture']);
     expect(SECTORS.map((s) => s.id)).toContain('mining');
     expect(SECTORS.map((s) => s.id)).not.toContain('beverage');
   });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Award, Info, MapPinned, TrendingDown, TrendingUp } from 'lucide-react';
 import EChart from '../components/EChart';
-import { ChartCard, KpiCard } from '../components/Cards';
+import { ChartCard, KpiCard, ShareBar } from '../components/Cards';
 import Segmented from '../components/Segmented';
 import DistrictTable from '../components/DistrictTable';
 import FlagshipList from '../components/FlagshipList';
@@ -15,11 +15,13 @@ import { densityValues, fmtDensity, type DensityMeasure } from '../data/density'
 import { categoryCounts, districtRates, PER, MIN_COVERAGE } from '../data/gaps';
 import { defaultFilter, selectSector, type SectorFilter } from '../data/sectorFilter';
 import { flagshipsInArea, located, type FlagshipSet } from '../data/flagships';
+import { coopsInArea, summarizeCoops, type CoopSet } from '../data/cooperatives';
+import { SEX_COLORS } from '../charts/youthCharts';
 import type { District } from '../data/youth';
 import { basketInArea, type AreaData } from '../hooks/useArea';
 import { useCategoryDetail } from '../hooks/useCategoryDetail';
 import { AuthExpiredError, queryAll, type FoodBasket } from '../lib/api';
-import { fmt } from '../lib/format';
+import { fmt, pct } from '../lib/format';
 import { SECTOR_COLORS, useTheme } from '../theme';
 import EconomyMap from '../maps/EconomyMap';
 
@@ -32,6 +34,7 @@ export interface CategoryViewProps {
   whereCtx: WhereContext;
   foodBasket: FoodBasket | null;
   flagships: FlagshipSet | null;
+  cooperatives?: CoopSet | null;
   /** FDA categories and employees for the area (null while loading). */
   industries: { category: unknown; employee: unknown }[] | null;
   loading: boolean;
@@ -46,7 +49,7 @@ const PARKS_DEF = LAYERS.find((l) => l.key === 'industrial-parks')!;
  * One category, built around the Minister's question: where are its opportunities for young people? Every rate
  * is sites per 10,000 youth (16–30); districts are compared with each other, never with a national benchmark.
  */
-export default function CategoryView({ cat, stats, districts, area, areaData, whereCtx, foodBasket, flagships, industries, loading, onPickArea }: CategoryViewProps) {
+export default function CategoryView({ cat, stats, districts, area, areaData, whereCtx, foodBasket, flagships, cooperatives = null, industries, loading, onPickArea }: CategoryViewProps) {
   const { mode } = useTheme();
   const color = SECTOR_COLORS[cat][mode];
   const label = sectorLabel(cat);
@@ -92,13 +95,11 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
   const areaRate = areaYouth ? (sites / areaYouth) * PER : null;
   const rankWithin = provinceName ? `districts in ${provinceName}` : 'districts';
 
-  // The map: this category alone. Districts shaded per 10,000 youth by default; the sites themselves once a
-  // district (or smaller) is picked, or on request.
+  // The map: this category alone, its sites by default (each layer its own colour and shape); the distribution,
+  // districts shaded per 10,000 youth, on request. The choice holds while other areas are picked.
   const [filter, setFilter] = useState<SectorFilter>(() => selectSector(defaultFilter(), cat));
   const [measure, setMeasure] = useState<DensityMeasure>('perYouth');
-  const [viewFor, setViewFor] = useState<{ code: string | null; view: 'districts' | 'sites' } | null>(null);
-  const code = area?.code ?? null;
-  const view = viewFor && viewFor.code === code ? viewFor.view : area && area.level !== 'province' ? 'sites' : 'districts';
+  const [view, setView] = useState<'sites' | 'districts'>('sites');
   const densityData = useMemo(() => densityValues(categoryCounts(stats, cat, filter.hidden), districts, measure), [stats, cat, filter.hidden, districts, measure]);
   const density = view === 'districts' ? { data: densityData, measure, onMeasure: setMeasure } : null;
 
@@ -133,6 +134,12 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
   const treemapOpt = useMemo(() => foodBasketTreemapOption(basketHa, districtCode, mode), [basketHa, districtCode, mode]);
   const flagshipsHere = useMemo(() => (cat === 'agriculture' ? flagshipsInArea(flagships?.sites ?? [], area) : []), [cat, flagships, area]);
   const flagshipsUnlocated = cat === 'agriculture' && !area ? (flagships?.sites ?? []).filter((s) => located(s) === 'none') : [];
+  const coopsHere = useMemo(
+    () => (cat === 'agriculture' && cooperatives ? coopsInArea(cooperatives.coops, area, areaData.rings) : []),
+    [cat, cooperatives, area, areaData.rings],
+  );
+  const coopSum = useMemo(() => summarizeCoops(coopsHere), [coopsHere]);
+  const coopTop = useMemo(() => [...coopsHere].filter((c) => c.members !== null).sort((a, b) => b.members! - a.members!).slice(0, 5), [coopsHere]);
   const healthRows = cat === 'health' ? counted.map((l) => ({ value: l.title, count: byLayer.get(l.key) ?? 0 })).sort((a, b) => b.count - a.count) : [];
 
   return (
@@ -174,12 +181,13 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             <p className="text-xs text-muted">{view === 'districts'
               ? `Districts shaded by ${label.toLowerCase()} sites${measure === 'perYouth' ? ' per 10,000 youth' : ''}. Click a district to pick it.`
               : 'Click a cluster to zoom in, a point for details, or a district to pick it.'}</p>
-            <Segmented label="Map view" value={view} onChange={(v) => setViewFor({ code, view: v })}
-              options={[{ value: 'districts', label: 'Districts' }, { value: 'sites', label: 'Sites' }]} />
+            <Segmented label="Map view" value={view} onChange={setView}
+              options={[{ value: 'sites', label: 'Sites' }, { value: 'districts', label: 'Distribution' }]} />
           </div>
           <div className="flex-1">
             <EconomyMap filter={filter} onFilter={setFilter} area={area} areaRings={areaData.rings} onSelect={onPickArea} mode={mode}
-              foodBasket={foodBasket} flagships={flagships} whereCtx={whereCtx} sectorCounts={{ [cat]: sites }} layerCounts={byLayer}
+              foodBasket={foodBasket} flagships={flagships} cooperatives={cooperatives} whereCtx={whereCtx} sectorCounts={{ [cat]: sites }} layerCounts={byLayer}
+              colorBy="layer"
               shownTotal={sites} scopeTotal={sites} scopeLabel={scopeLabel} density={density} />
           </div>
         </div>
@@ -297,8 +305,57 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             )}
           </ChartCard>
         )}
+        {cat === 'agriculture' && cooperatives && (
+          <ChartCard title="Agriculture cooperatives" className="lg:col-span-2"
+            subtitle={`${fmt(coopSum.count)} cooperatives · ${fmt(coopSum.members)} members · ${scopeLabel}`}
+            action={<span title="From the agriculture cooperatives register (almost all livestock). Members are as recorded; in some rows men and women do not add up to the total, so the split uses men + women." className="text-muted"><Info size={15} aria-hidden /></span>}>
+            {coopSum.count ? (
+              <div className="grid gap-5 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+                <div>
+                  <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted">Cooperatives by activity</p>
+                  <EChart option={breakdownOption(coopSum.byActivity, mode, color)} height={Math.max(120, coopSum.byActivity.length * 26 + 10)}
+                    label={`Agriculture cooperatives by activity, ${scopeLabel}`} />
+                </div>
+                <div className="space-y-4">
+                  {coopSum.men + coopSum.women > 0 && (
+                    <div>
+                      <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-muted">Members by sex</p>
+                      <ShareBar label={`Members: ${pct(coopSum.women, coopSum.men + coopSum.women)} women, ${pct(coopSum.men, coopSum.men + coopSum.women)} men`} parts={[
+                        { key: 'women', name: 'Women', value: coopSum.women, color: SEX_COLORS[mode].female },
+                        { key: 'men', name: 'Men', value: coopSum.men, color: SEX_COLORS[mode].male },
+                      ]} />
+                      <p className="tabular mt-1.5 flex flex-wrap gap-x-4 text-xs text-ink2">
+                        <span><span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: SEX_COLORS[mode].female }} aria-hidden />
+                          Women <b className="text-ink">{fmt(coopSum.women)}</b> · {pct(coopSum.women, coopSum.men + coopSum.women)}</span>
+                        <span><span className="mr-1.5 inline-block h-2 w-2 rounded-full" style={{ background: SEX_COLORS[mode].male }} aria-hidden />
+                          Men <b className="text-ink">{fmt(coopSum.men)}</b> · {pct(coopSum.men, coopSum.men + coopSum.women)}</span>
+                      </p>
+                    </div>
+                  )}
+                  {coopTop.length > 0 && (
+                    <div>
+                      <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted">Largest by members</p>
+                      <ol className="divide-y divide-line/70 text-xs">
+                        {coopTop.map((c) => (
+                          <li key={c.id} className="flex items-baseline justify-between gap-3 py-1.5">
+                            <span className="min-w-0">
+                              <span className="block truncate font-medium text-ink" title={c.name}>{c.name}</span>
+                              <span className="text-[11px] text-muted">{[c.activity, c.sector ? `${c.sector}, ${c.district}` : c.district].join(' · ')}</span>
+                            </span>
+                            <span className="tabular shrink-0 text-ink2">{fmt(c.members!)}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : <p className="py-6 text-center text-sm text-muted">No agriculture cooperatives recorded in {shortLabel}.</p>}
+          </ChartCard>
+        )}
         {cat === 'agriculture' && flagships && (
-          <ChartCard title="Youth agri flagship projects" subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel}`}>
+          <ChartCard title="Youth agri flagship projects" className="lg:col-span-2"
+            subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel} · each site shown as the sector or district it names`}>
             <FlagshipList sites={flagshipsHere} unlocated={flagshipsUnlocated} onPickDistrict={(id) => pickDistrict(id)} />
           </ChartCard>
         )}

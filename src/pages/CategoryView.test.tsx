@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import CategoryView, { type CategoryViewProps } from './CategoryView';
 import { ThemeProvider } from '../theme';
 import type { LayerStats } from '../data/economy';
@@ -36,6 +36,9 @@ describe('CategoryView', () => {
     // Gisagara has no mine site recorded: one of four districts with none.
     expect(screen.getByText('1 of 4')).toBeInTheDocument();
     expect(screen.getAllByText('Nyarugenge').length).toBeGreaterThan(0);
+    // The sites map opens first; the distribution is the second view.
+    expect(screen.getByTestId('map')).toHaveTextContent('sites view');
+    fireEvent.click(screen.getByRole('radio', { name: 'Distribution' }));
     expect(screen.getByTestId('map')).toHaveTextContent('districts view');
     expect(screen.getByText('Coltan')).toBeInTheDocument();
     expect(screen.getByText(/low figures can mean the layer has not been collected there yet/i)).toBeInTheDocument();

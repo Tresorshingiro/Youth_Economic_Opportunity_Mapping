@@ -9,6 +9,8 @@ export const SERVICES = {
   opportunities: '/api/portal/srv/rest/services/Hosted/Youth_Opportunities/FeatureServer',
   /** District labour force indicators 2025 (a table: NEET, unemployment, participation, earnings). */
   districtLabour: '/api/portal/srv/rest/services/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/2',
+  /** NISR district table: youth unemployment, employment and participation 2025, and education completed. */
+  nisr: '/api/portal/srv/rest/services/Hosted/Rwanda_Districts_Population_From_NISR/FeatureServer/2',
 } as const;
 
 export function layerUrl(path: string): string {
@@ -225,6 +227,24 @@ export async function fetchSectorCode(districtId: string, sector: string): Promi
   );
   const code = String(first.features?.[0]?.attributes.village_id ?? '').slice(0, 4);
   return /^\d{4}$/.test(code) ? code : null;
+}
+
+/**
+ * Every administrative sector's 4-digit code, keyed by keyOf(district name, sector name): one grouped query
+ * over the villages (about 420 groups). A name pair whose villages carry two codes keeps the lowest.
+ */
+export async function fetchSectorCodes(keyOf: (district: unknown, sector: unknown) => string): Promise<Map<string, string>> {
+  const page = await arcgisJson<QueryResponse>(`${VILLAGES}/query`, {
+    where: '1=1',
+    groupByFieldsForStatistics: 'district,sector',
+    outStatistics: JSON.stringify([{ statisticType: 'min', onStatisticField: 'village_id', outStatisticFieldName: 'vmin' }]),
+  });
+  const out = new Map<string, string>();
+  for (const f of page.features ?? []) {
+    const code = String(f.attributes.vmin ?? '').slice(0, 4);
+    if (/^\d{4}$/.test(code)) out.set(keyOf(f.attributes.district, f.attributes.sector), code);
+  }
+  return out;
 }
 
 /** Object id and position (WGS84, from the geometry) of every point record matching `where`, following paging. */

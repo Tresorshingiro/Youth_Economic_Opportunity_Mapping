@@ -33,7 +33,7 @@ export interface LayerDef {
    * A layer of a feature service (`service` defaults to Youth_Opportunities), or the food basket sites,
    * which the page turns into points from the FoodBasketSitesJoined service.
    */
-  source: { kind: 'service'; id: number; service?: string } | { kind: 'foodBasket' } | { kind: 'flagship' };
+  source: { kind: 'service'; id: number; service?: string } | { kind: 'foodBasket' } | { kind: 'flagship' } | { kind: 'cooperative' };
   nameField: string | null;
   popupFields: PopupField[];
   /** Records left out everywhere (counts, map, charts), e.g. closed mines. Plain SQL over the layer's own fields. */
@@ -53,11 +53,16 @@ export interface LayerDef {
   defaultHidden?: boolean;
 }
 
+/**
+ * defaultOn: counted on the overview from the start. Agriculture is not: its 14,000+ sites (food basket plots
+ * above all) are mostly rural and would outweigh every other category, so the overview's totals, rates and
+ * rankings would mostly measure farmland. It stays one click away in the map legend, and has its own tab.
+ */
 export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
   { id: 'trade', label: 'Trade & Commerce', defaultOn: true },
   { id: 'industry', label: 'Industry & Manufacturing', defaultOn: true },
   { id: 'mining', label: 'Mining', defaultOn: true },
-  { id: 'agriculture', label: 'Agriculture', defaultOn: true },
+  { id: 'agriculture', label: 'Agriculture', defaultOn: false },
   { id: 'finance', label: 'Financial Services', defaultOn: true },
   { id: 'tourism', label: 'Tourism & Hospitality', defaultOn: true },
   { id: 'health', label: 'Health', defaultOn: true },
@@ -68,7 +73,7 @@ export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
 
 /** Sectors in the Mini Youth Request sheet with no published layer yet. */
 export const PENDING_SECTORS = [
-  'Agriculture: cooperatives, wetlands, YAF',
+  'Agriculture: wetlands, YAF',
   'SACCOs & MFIs',
   'Skills & Education: other secondary schools, VTCs',
   'ICT & digital',
@@ -98,6 +103,11 @@ export const EXTRA_SERVICES = {
   foodBasket: `${HOSTED}/FoodBasketSitesJoined/FeatureServer`,
   /** Youth agriculture flagship sites: table 29, no coordinates (shown as the sector or district each names). */
   flagships: `${HOSTED}/agriculture_flagship_project/FeatureServer`,
+  /**
+   * Agriculture (mostly livestock) cooperatives, layer 0. Read once and drawn from its x/y fields: its point
+   * geometry is shifted (see data/cooperatives.ts). Contact and bank fields are never requested.
+   */
+  cooperatives: `${HOSTED}/Agriculture_Cooperatives/FeatureServer`,
   /** Coffee washing stations (MINICOM / OCIR surveys); positions in the geometry only, some rows without a district. */
   coffee: `${HOSTED}/Coffee_Washing_Stations/FeatureServer`,
   /** Markets (320 points; coordinates rounded to 0.01°, province/district names only). */
@@ -186,6 +196,17 @@ export const LAYERS: LayerDef[] = [
       { field: 'capture', label: 'Surveyed' },
       ...WHERE,
       { field: 'cell', label: 'Cell' },
+    ] },
+  // Agriculture cooperatives: read once and cleaned in the browser (subtotal rows dropped, positions from x/y).
+  { key: 'cooperatives', sector: 'agriculture', title: 'Agriculture cooperatives', source: { kind: 'cooperative' }, nameField: 'name',
+    popupFields: [
+      { field: 'activity', label: 'Activity' },
+      { field: 'members', label: 'Members' },
+      { field: 'women', label: 'Women' },
+      { field: 'men', label: 'Men' },
+      { field: 'founded', label: 'Founded' },
+      { field: 'status', label: 'Status' },
+      ...WHERE,
     ] },
   // Youth agriculture flagship sites: a table without coordinates, shown as the sector (or district) each site names.
   // One feature per place; the popup lists the sites in it.
@@ -311,6 +332,8 @@ const CODE_FIELD: Record<Exclude<AreaLevel, 'province'>, string> = {
 export function needsSpatial(def: LayerDef, level: AreaLevel): boolean {
   const depth = LEVELS.indexOf(level);
   const join = def.districtJoin ?? 'id';
+  // Cooperatives carry district and sector codes; a cell or village goes by the points inside its outline.
+  if (def.source.kind === 'cooperative') return depth > LEVELS.indexOf('sector');
   if (def.source.kind !== 'service' || join === 'id') return false;
   if (join === 'point') return depth > LEVELS.indexOf('district');
   return depth > LEVELS.indexOf(def.nameDepth ?? 'district');

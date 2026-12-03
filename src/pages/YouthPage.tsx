@@ -5,10 +5,12 @@ import { ChartCard, KpiCard, ShareBar } from '../components/Cards';
 import { rankOption } from '../charts/districtCharts';
 import { opportunitiesByDistrict, perThousand } from '../data/districtIndicators';
 import { useLayerStats } from '../hooks/useLayerStats';
-import { NEET_COLOR, SEX_COLORS, ageMixOption, ageOption, ageSexOption, districtRankOption, neetRankOption, provinceOption } from '../charts/youthCharts';
+import { NEET_COLOR, SEX_COLORS, ageMixOption, ageOption, ageSexOption, districtRankOption, educationOption, neetRankOption, provinceOption } from '../charts/youthCharts';
 import Segmented from '../components/Segmented';
 import { useDistrictLabour } from '../hooks/useDistrictLabour';
 import { neetRank } from '../data/labour';
+import { EDUCATION_LEVELS } from '../data/nisr';
+import { useYouthIndicators } from '../hooks/useYouthIndicators';
 import { useDistricts } from '../hooks/useDistricts';
 import { useDistrictSelection } from '../hooks/useDistrictSelection';
 import { AGE_GROUPS, groupCount, groupLabel, provinceForSelection, provinceGroups, sexNoun, summarize, type AgeFilter, type SexFilter } from '../data/youth';
@@ -44,6 +46,9 @@ export default function YouthPage() {
   const sel = districts.find((d) => d.id === selected) ?? null;
 
   const { labour, loading: labourLoading, failed: labourFailed } = useDistrictLabour(districts);
+  // NISR: youth (not 16+) unemployment, employment and participation, and education completed.
+  const { indicators, loading: nisrLoading } = useYouthIndicators();
+  const hasYouthRates = indicators.size > 0;
   const [metric, setMetric] = useState<YouthMetric>('youth');
   const [age, setAge] = useState<AgeFilter>('all');
   const [sex, setSex] = useState<SexFilter>('all');
@@ -62,9 +67,15 @@ export default function YouthPage() {
   const neetRows = useMemo(() => scoped.flatMap((d) => {
     const l = labour.get(d.id);
     return l && l.neet !== null
-      ? [{ id: d.id, name: d.name, province: d.province, neet: l.neet, unemployment: l.unemployment, earnings: l.earnings, bySex: d.neet ? { female: d.neet.female, male: d.neet.male } : null }]
+      ? [{
+        id: d.id, name: d.name, province: d.province, neet: l.neet, earnings: l.earnings, bySex: d.neet ? { female: d.neet.female, male: d.neet.male } : null,
+        // The youth unemployment rate (NISR) when there is one; otherwise the LFS rate for everyone 16+.
+        ...(indicators.get(d.id)?.unemployment != null
+          ? { unemployment: indicators.get(d.id)!.unemployment, unemploymentYouth: true }
+          : { unemployment: l.unemployment, unemploymentYouth: false }),
+      }]
       : [];
-  }), [scoped, labour]);
+  }), [scoped, labour, indicators]);
   const lfsYear = [...labour.values()][0]?.year ?? null;
   const neetOpt = useMemo(() => neetRankOption(neetRows, selected, mode, lfsYear, sex), [neetRows, selected, mode, lfsYear, sex]);
   // NEET young women and men in the picked district, or across the districts on show.
@@ -86,9 +97,13 @@ export default function YouthPage() {
   const selRank = sel ? neetRank(sel.id, labour, districts.map((d) => d.id)) : null;
 
   // District indicators: LFS 2025 labour figures, NEET against population, and mapped opportunities per youth.
-  const [labourMeasure, setLabourMeasure] = useState<'unemployment' | 'participation' | 'earnings'>('unemployment');
+  const [labourMeasure, setLabourMeasure] = useState<'unemployment' | 'participation' | 'employment' | 'earnings'>('unemployment');
+  // Rates for youth (NISR) when that table loaded; median pay is only known for everyone 16+ (LFS).
+  const youthMeasure = labourMeasure !== 'earnings' && hasYouthRates;
   const labourOpt = useMemo(() => {
-    const pick = (id: string) => labour.get(id)?.[labourMeasure] ?? null;
+    const pick = (id: string) => (labourMeasure === 'earnings' ? labour.get(id)?.earnings ?? null
+      : hasYouthRates ? indicators.get(id)?.[labourMeasure] ?? null
+        : labourMeasure === 'employment' ? null : labour.get(id)?.[labourMeasure] ?? null);
     const rows = scoped.flatMap((d) => {
       const v = pick(d.id);
       return v === null ? [] : [{ id: d.id, name: d.name, province: d.province, value: v }];
@@ -97,14 +112,24 @@ export default function YouthPage() {
     return {
       count: rows.length,
       option: rankOption(rows, selected, mode, {
-        name: money ? 'Median monthly pay' : labourMeasure === 'unemployment' ? 'Unemployment rate' : 'Labour force participation',
-        color: money ? '#16a34a' : labourMeasure === 'unemployment' ? NEET_COLOR[mode] : '#0891b2',
+        name: money ? 'Median monthly pay' : labourMeasure === 'unemployment' ? 'Unemployment rate' : labourMeasure === 'employment' ? 'Employment-to-population' : 'Labour force participation',
+        color: money ? '#16a34a' : labourMeasure === 'unemployment' ? NEET_COLOR[mode] : labourMeasure === 'employment' ? '#2563eb' : '#0891b2',
         show: money ? (v) => `${compact(v)} RWF` : (v) => `${v.toFixed(1)}%`,
         axis: money ? (v) => compact(v) : (v) => `${v}%`,
-        footnote: `LFS ${lfsYear ?? ''}, ages 16+`,
+        footnote: youthMeasure ? 'youth, 2025 (NISR)' : `LFS ${lfsYear ?? ''}, ages 16+`,
       }),
     };
-  }, [scoped, labour, labourMeasure, selected, mode, lfsYear]);
+  }, [scoped, labour, indicators, hasYouthRates, youthMeasure, labourMeasure, selected, mode, lfsYear]);
+
+  // Highest level of education completed per district (NISR).
+  const eduOpt = useMemo(() => educationOption(
+    scoped.flatMap((d) => {
+      const e = indicators.get(d.id)?.education;
+      return e && e.total ? [{ id: d.id, name: d.name, province: d.province, counts: EDUCATION_LEVELS.map((l) => e[l.key]), total: e.total }] : [];
+    }),
+    EDUCATION_LEVELS.map((l) => l.label), selected, mode,
+  ), [scoped, indicators, selected, mode]);
+  const eduRows = scoped.filter((d) => indicators.get(d.id)?.education.total).length;
   const { stats: layerStats, loading: oppsLoading } = useLayerStats();
   const opps = useMemo(() => opportunitiesByDistrict(layerStats), [layerStats]);
   const oppsOpt = useMemo(() => rankOption(
@@ -272,7 +297,7 @@ export default function YouthPage() {
               </div>
             )}
             <div className="flex-1">
-              <YouthMap districts={districts} selected={selected} province={province} onSelect={select} mode={mode} metric={metric} labour={labour} age={age} sex={sex} />
+              <YouthMap districts={districts} selected={selected} province={province} onSelect={select} mode={mode} metric={metric} labour={labour} age={age} sex={sex} indicators={indicators} />
             </div>
           </div>
         </div>
@@ -325,17 +350,22 @@ export default function YouthPage() {
         <div>
           <h2 id="district-indicators" className="text-base font-semibold tracking-tight text-ink">District indicators</h2>
           <p className="mt-0.5 text-[13px] text-muted">
-            Labour Force Survey {lfsYear ?? ''} district figures and the opportunities mapped on the Economic page · {province === 'all' ? 'all 30 districts' : province} · click a district to filter.
+            Youth labour and education figures (NISR, LFS {lfsYear ?? '2025'}) and the opportunities mapped on the Economic page · {province === 'all' ? 'all 30 districts' : province} · click a district to filter.
           </p>
         </div>
 
         <div className="grid gap-4 lg:grid-cols-2">
-          {!labourFailed && (
-            <ChartCard title="Labour market"
-              subtitle={`LFS ${lfsYear ?? ''} · everyone aged 16+, not only youth`}
-              loading={loading || labourLoading}
+          {(!labourFailed || hasYouthRates) && (
+            <ChartCard title={youthMeasure ? 'Youth labour market' : 'Labour market'}
+              subtitle={youthMeasure ? 'Youth, 2025 · NISR district table' : `LFS ${lfsYear ?? ''} · everyone aged 16+, not only youth`}
+              loading={loading || labourLoading || nisrLoading}
               action={<Segmented label="Labour measure" value={labourMeasure} onChange={setLabourMeasure}
-                options={[{ value: 'unemployment', label: 'Unemployment' }, { value: 'participation', label: 'Participation' }, { value: 'earnings', label: 'Median pay' }]} />}>
+                options={[
+                  { value: 'unemployment', label: 'Unemployment' },
+                  { value: 'participation', label: 'Participation' },
+                  ...(hasYouthRates ? [{ value: 'employment' as const, label: 'Employment' }] : []),
+                  { value: 'earnings', label: 'Median pay' },
+                ]} />}>
               {labourOpt.count ? (
                 <EChart option={labourOpt.option} height={Math.max(220, labourOpt.count * 22 + 16)} label="Labour market indicator per district" onClick={pickByName} />
               ) : (
@@ -349,6 +379,14 @@ export default function YouthPage() {
             loading={loading || oppsLoading}>
             <EChart option={oppsOpt} height={Math.max(220, scoped.length * 22 + 16)} label="Mapped opportunities per 1,000 youth per district" onClick={pickByName} />
           </ChartCard>
+
+          {(nisrLoading || eduRows > 0) && (
+            <ChartCard className="lg:col-span-2" title="Education completed"
+              subtitle={`Highest level completed, share of the people the NISR table counts · ranked by upper secondary or more${province === 'all' ? '' : ` · ${province}`} · click to filter`}
+              loading={loading || nisrLoading}>
+              <EChart option={eduOpt} height={Math.max(240, eduRows * 22 + 40)} label="Highest level of education completed per district" onClick={pickByName} />
+            </ChartCard>
+          )}
         </div>
       </section>
     </div>

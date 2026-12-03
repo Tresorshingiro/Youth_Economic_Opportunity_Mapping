@@ -30,7 +30,7 @@ const FDA_LAYER = layerPath(FDA_DEF);
 export default function EconomyPage() {
   const { mode } = useTheme();
   const { districts, loading: districtsLoading } = useDistricts();
-  const { stats, pointIds, foodBasket, flagships, loading: statsLoading } = useLayerStats();
+  const { stats, pointIds, foodBasket, flagships, cooperatives, loading: statsLoading } = useLayerStats();
   const [areaCode, setArea] = useAreaSelection();
   const [tab, setTab] = useCategoryTab();
   const [filter, setFilter] = useState<SectorFilter>(defaultFilter);
@@ -43,7 +43,7 @@ export default function EconomyPage() {
   const area = useMemo(() => describeArea(areaCode, districts, units), [areaCode, districts, units]);
   const districtNames = useMemo(() => new Map(districts.map((d) => [d.id, d.name])), [districts]);
   const baseCtx = useMemo<WhereContext>(() => ({ names: districtNames, pointIds }), [districtNames, pointIds]);
-  const areaData = useAreaData(area, baseCtx, foodBasket, flagships);
+  const areaData = useAreaData(area, baseCtx, foodBasket, flagships, cooperatives);
   const whereCtx = useMemo<WhereContext>(() => ({ ...baseCtx, spatialIds: areaData.spatialIds }), [baseCtx, areaData.spatialIds]);
   const areaPending = (!!areaCode && !area && !unitsFailed) || areaData.loading;
   const loading = districtsLoading || statsLoading || areaPending;
@@ -167,8 +167,15 @@ export default function EconomyPage() {
 
       {tab ? (
         <CategoryView key={tab} cat={tab} stats={stats} districts={districts} area={area} areaData={areaData} whereCtx={whereCtx} foodBasket={foodBasket}
-          flagships={flagships} industries={industries} loading={loading} onPickArea={setArea} />
+          flagships={flagships} cooperatives={cooperatives} industries={industries} loading={loading} onPickArea={setArea} />
       ) : (<>
+      {!active.has('agriculture') && (
+        <p className="-mt-1 text-[12px] text-muted">
+          Agriculture is left out of these figures: its sites are mostly rural farmland and would outweigh the other categories.{' '}
+          <button type="button" onClick={() => setTab('agriculture')} className="font-medium text-accent hover:underline">See its own tab</button>
+          {' '}or switch it on in the map legend.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <KpiCard accent loading={loading} icon={<MapPinned size={13} />} label={`Mapped opportunities · ${shortLabel}`} value={fmt(summary.total)}
           sub={rate !== null ? `${fmtDensity(rate)} per 10,000 youth · ${fmt(areaYouth!)} youth` : scopeLabel}
@@ -206,7 +213,7 @@ export default function EconomyPage() {
               : 'Click a cluster to zoom in, a point for details, or a district to filter.'}</p>
             <div className="flex-1">
               <EconomyMap filter={filter} onFilter={setFilter} area={area} areaRings={areaData.rings} onSelect={setArea} mode={mode}
-                foodBasket={foodBasket} flagships={flagships} whereCtx={whereCtx}
+                foodBasket={foodBasket} flagships={flagships} cooperatives={cooperatives} whereCtx={whereCtx}
                 sectorCounts={chipCounts} layerCounts={layerCounts} shownTotal={summary.total} scopeTotal={allCategories.total} scopeLabel={scopeLabel} density={density} />
             </div>
           </div>
@@ -249,7 +256,7 @@ export default function EconomyPage() {
           {active.has('agriculture') && !hidden.has('flagships') && flagships && (
             <ChartCard title="Youth agri flagship projects"
               subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel}${flagshipYouth ? ` · ${fmt(flagshipYouth)} youth members / jobs recorded` : ''}`}
-              action={<span title="The flagship table has no coordinates: each site is shown on the map as the sector it names, or its whole district (hatched) when no sector is given. Sites with no district yet are listed but not mapped." className="text-muted"><Info size={15} aria-hidden /></span>}>
+              action={<span title="The flagship table has no coordinates: each site is shown on the map as the sector it names, or its whole district (dashed outline) when no sector is given. Sites with no district yet are listed but not mapped." className="text-muted"><Info size={15} aria-hidden /></span>}>
               <FlagshipList sites={flagshipsHere} unlocated={flagshipsUnlocated} onPickDistrict={(id) => setArea(id === areaCode ? null : id)} />
             </ChartCard>
           )}

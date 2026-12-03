@@ -13,10 +13,11 @@ import { SERVICES, layerUrl } from '../lib/api';
 import { districtWhere } from '../config/sectors';
 import { equalIntervals, groupCount, groupLabel, spreadRamp, type AgeFilter, type District, type SexFilter } from '../data/youth';
 import type { DistrictLabour } from '../data/labour';
+import type { YouthIndicators } from '../data/nisr';
 import { NEET_COLOR } from '../charts/youthCharts';
 import { compact, fmt, pct } from '../lib/format';
 import type { Mode } from '../theme';
-import { DEFAULT_BASEMAP, PAN_LIMIT, RWANDA_EXTENT, makeBasemap } from './basemap';
+import { DEFAULT_BASEMAP, MAX_ZOOM, PAN_LIMIT, RWANDA_EXTENT, VIEW_LODS, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
 import { createRwandaMask } from './rwandaMask';
 import MapLegend, { rampItems } from './MapLegend';
@@ -35,6 +36,8 @@ interface Props {
   /** Population shading for one age group and/or sex. */
   age?: AgeFilter;
   sex?: SexFilter;
+  /** NISR youth rates, for the hover card's youth unemployment. */
+  indicators?: Map<string, YouthIndicators>;
 }
 
 export type YouthMetric = 'youth' | 'neet';
@@ -59,7 +62,8 @@ const YOUTH_RAMP = {
 /** District name, and the value it is shaded by, on each district. */
 function districtLabels(values: Map<string, number>, isRate: boolean) {
   const dict = JSON.stringify(JSON.stringify(Object.fromEntries(values)));
-  const shown = isRate ? "Text(v, '0.0') + '%'" : "Text(v, '#,###')";
+  // '#,##0.0', not '0.0': Arcade keeps only as many integer digits as the pattern has, so '0.0' turned 35.5 into 5.5.
+  const shown = isRate ? "Text(v, '#,##0.0') + '%'" : "Text(v, '#,###')";
   return [{
     labelExpressionInfo: {
       expression: `var d = Dictionary(${dict}); var k = $feature.district_id; ` +
@@ -104,7 +108,7 @@ export function provinceWhere(province: string, districts: District[]): string {
 }
 
 export default function YouthMap({
-  districts, selected, province, onSelect, mode, metric = 'youth', labour = NO_LABOUR, age = 'all', sex = 'all',
+  districts, selected, province, onSelect, mode, metric = 'youth', labour = NO_LABOUR, age = 'all', sex = 'all', indicators,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   /** The map's whole box: what the expand button shows full screen. */
@@ -159,7 +163,7 @@ export default function YouthMap({
       container: host.current,
       map,
       extent: new Extent(RWANDA_EXTENT),
-      constraints: { minZoom: 7, snapToZoom: false, rotationEnabled: false, geometry: new Extent(PAN_LIMIT) },
+      constraints: { lods: VIEW_LODS, minZoom: 7, maxZoom: MAX_ZOOM, snapToZoom: false, rotationEnabled: false, geometry: new Extent(PAN_LIMIT) },
       ui: { components: ['zoom'] },
       highlightOptions: { color: [37, 99, 235, 1], haloOpacity: 1, fillOpacity: 0.12 },
       popupEnabled: false,
@@ -270,6 +274,7 @@ export default function YouthMap({
   const neetWho = sex === 'female' ? 'NEET young women' : 'NEET young men';
   const hovered = hover ? byId.get(hover.id) : undefined;
   const hoveredLabour = hover ? labour.get(hover.id) : undefined;
+  const hoveredYouth = hover ? indicators?.get(hover.id) : undefined;
 
   return (
     <div ref={boxRef} className="relative h-full min-h-[340px] overflow-hidden sm:min-h-[420px] rounded-xl border border-line bg-surface">
@@ -308,7 +313,9 @@ export default function YouthMap({
                   <p className="flex justify-between gap-4"><span>NEET young men</span><b className="text-ink">{fmt(hovered.neet.male)}</b></p>
                 </>
               )}
-              {hoveredLabour.unemployment !== null && (
+              {hoveredYouth?.unemployment != null ? (
+                <p className="flex justify-between gap-4"><span>Youth unemployment</span><b className="text-ink">{hoveredYouth.unemployment.toFixed(1)}%</b></p>
+              ) : hoveredLabour.unemployment !== null && (
                 <p className="flex justify-between gap-4"><span>Unemployment (16+)</span><b className="text-ink">{hoveredLabour.unemployment.toFixed(1)}%</b></p>
               )}
               {hoveredLabour.earnings !== null && (

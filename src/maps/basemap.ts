@@ -1,5 +1,7 @@
 import Basemap from '@arcgis/core/Basemap';
 import WebTileLayer from '@arcgis/core/layers/WebTileLayer';
+import TileInfo from '@arcgis/core/layers/support/TileInfo';
+import SpatialReference from '@arcgis/core/geometry/SpatialReference';
 
 /**
  * Key-free Esri tile services (services.arcgisonline.com). The vector "basemap
@@ -18,20 +20,42 @@ interface BasemapDef {
   reference?: string;
   /** Needs light outlines and labels on top (imagery, dark canvas). */
   dark: boolean;
+  /**
+   * The deepest zoom level with real tiles everywhere in Rwanda. Deeper, the service answers with a
+   * "Map data not yet available" placeholder; the map stretches this level's tiles instead.
+   * Measured over Kigali, Nyagatare, Kirehe, Nyamasheke and Nyaruguru (Dec 2026).
+   */
+  maxLevel: number;
 }
 
 export const BASEMAPS: BasemapDef[] = [
-  { id: 'satellite', title: 'Imagery', service: 'World_Imagery', reference: 'Reference/World_Boundaries_and_Places', dark: true },
-  { id: 'streets', title: 'Streets', service: 'World_Street_Map', dark: false },
-  { id: 'topo', title: 'Topographic', service: 'World_Topo_Map', dark: false },
-  { id: 'light', title: 'Light gray', service: 'Canvas/World_Light_Gray_Base', dark: false },
-  { id: 'dark', title: 'Dark gray', service: 'Canvas/World_Dark_Gray_Base', dark: true },
+  { id: 'satellite', title: 'Imagery', service: 'World_Imagery', reference: 'Reference/World_Boundaries_and_Places', dark: true, maxLevel: 18 },
+  { id: 'streets', title: 'Streets', service: 'World_Street_Map', dark: false, maxLevel: 17 },
+  { id: 'topo', title: 'Topographic', service: 'World_Topo_Map', dark: false, maxLevel: 17 },
+  { id: 'light', title: 'Light gray', service: 'Canvas/World_Light_Gray_Base', dark: false, maxLevel: 16 },
+  { id: 'dark', title: 'Dark gray', service: 'Canvas/World_Dark_Gray_Base', dark: true, maxLevel: 16 },
 ];
 
 export const DEFAULT_BASEMAP: BasemapId = 'satellite';
 
-const tiles = (service: string, extra: Partial<__esri.WebTileLayerProperties> = {}) =>
-  new WebTileLayer({ urlTemplate: `${ESRI}/${service}/MapServer/tile/{level}/{row}/{col}`, copyright: COPYRIGHT, ...extra });
+/** The closest the maps zoom (about 1:2,000): sites are readable one by one, whatever the basemap. */
+export const MAX_ZOOM = 18;
+
+const WEB_MERCATOR = SpatialReference.WebMercator;
+/**
+ * The maps' zoom levels, fixed (not taken from the basemap, whose tiles stop at different depths), so the
+ * zoom limit stays the same when the basemap changes.
+ */
+export const VIEW_LODS = TileInfo.create({ size: 256, spatialReference: WEB_MERCATOR, numLODs: 24 }).lods;
+
+/** A tile service that stops at `maxLevel`: deeper, its last tiles are stretched rather than requested. */
+const tiles = (service: string, maxLevel: number, extra: Partial<__esri.WebTileLayerProperties> = {}) =>
+  new WebTileLayer({
+    urlTemplate: `${ESRI}/${service}/MapServer/tile/{level}/{row}/{col}`,
+    copyright: COPYRIGHT,
+    tileInfo: TileInfo.create({ size: 256, spatialReference: WEB_MERCATOR, numLODs: maxLevel + 1 }),
+    ...extra,
+  });
 
 /** The imagery over Rwanda is dark at national scale: lift it a little so the landscape reads (as in School_report). */
 export const IMAGERY_EFFECT = 'brightness(1.12) contrast(1.05) saturate(1.3)';
@@ -49,8 +73,9 @@ export function makeBasemap(id: string): Basemap {
     title: def.title,
     // The services' own /info/thumbnail images are blank placeholders; one real tile (Kigali and the north) previews better.
     thumbnailUrl: `${ESRI}/${def.service}/MapServer/tile/9/258/298`,
-    baseLayers: [tiles(def.service, def.id === 'satellite' ? { effect: IMAGERY_EFFECT } : {})],
-    ...(def.reference ? { referenceLayers: [tiles(def.reference, { minScale: LABELS_MIN_SCALE })] } : {}),
+    baseLayers: [tiles(def.service, def.maxLevel, def.id === 'satellite' ? { effect: IMAGERY_EFFECT } : {})],
+    // The labels layer answers with empty tiles where it has nothing, never a placeholder: it can go as deep as the map.
+    ...(def.reference ? { referenceLayers: [tiles(def.reference, MAX_ZOOM, { minScale: LABELS_MIN_SCALE })] } : {}),
   });
 }
 
