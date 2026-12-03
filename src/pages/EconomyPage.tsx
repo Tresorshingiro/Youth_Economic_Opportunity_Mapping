@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Info, MapPinned, PieChart, TrendingDown, TrendingUp, Users } from 'lucide-react';
+import { Info,MapPinned, PieChart, TrendingDown, TrendingUp, Users } from 'lucide-react';
 import EChart from '../components/EChart';
 import CategoryTabs from '../components/CategoryTabs';
 import CategoryView from './CategoryView';
 import AreaPicker from '../components/AreaPicker';
 import { ChartCard, KpiCard } from '../components/Cards';
 import { coverageOption, cropsOption, industryOption, layerOption, sectorOption, districtRankingOption } from '../charts/economyCharts';
-import { cellTarget, heatmapOption, SHORT } from '../charts/gapCharts';
+import { cellTarget, heatmapOption } from '../charts/gapCharts';
 import { LAYERS, SECTORS, layerPath, layerWhere, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
 import { PROVINCES, areaLabel, areaShortLabel, describeArea } from '../data/area';
 import { aggregate, type LayerStats, type Scope } from '../data/economy';
 import { PER_YOUTH, densityValues, fmtDensity, type DensityMeasure } from '../data/density';
 import { defaultFilter, isDefault, layerShown, type SectorFilter } from '../data/sectorFilter';
-import { gapMatrix, mostLacking, LACKING, MIN_COVERAGE } from '../data/gaps';
+import { gapMatrix } from '../data/gaps';
 import { useCategoryTab } from '../hooks/useCategoryTab';
 import { useDistricts } from '../hooks/useDistricts';
 import { basketInArea, useAreaData, useAreaSelection, useDistrictUnits } from '../hooks/useArea';
@@ -140,9 +140,8 @@ export default function EconomyPage() {
   const rankWithin = provinceName ? `districts in ${provinceName}` : 'districts';
   const density = densityOn ? { data: densityData, measure: densityMeasure, onMeasure: setDensityMeasure } : null;
 
-  // Every district in scope against every category, as a multiple of Rwanda's rate; and the districts most often under half of it.
-  const matrix = useMemo(() => gapMatrix(stats, rankDistricts, SECTORS.map((s) => s.id), districts), [stats, rankDistricts, districts]);
-  const lacking = useMemo(() => mostLacking(matrix, stats), [matrix, stats]);
+  // Every district in scope against every category: its sites per 10,000 youth, each category on its own scale.
+  const matrix = useMemo(() => gapMatrix(stats, rankDistricts, SECTORS.map((s) => s.id)), [stats, rankDistricts]);
   const heatOpt = useMemo(() => heatmapOption(matrix, mode, districtCode), [matrix, mode, districtCode]);
   const openCell = (name: string) => {
     const t = cellTarget(name);
@@ -250,7 +249,7 @@ export default function EconomyPage() {
           {active.has('agriculture') && !hidden.has('flagships') && flagships && (
             <ChartCard title="Youth agri flagship projects"
               subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel}${flagshipYouth ? ` · ${fmt(flagshipYouth)} youth members / jobs recorded` : ''}`}
-              action={<span title="The flagship table has no coordinates: each site is mapped as a star at the centre of its sector, or of its district when no sector is given. Sites with no district yet are listed but not mapped." className="text-muted"><Info size={15} aria-hidden /></span>}>
+              action={<span title="The flagship table has no coordinates: each site is shown on the map as the sector it names, or its whole district (hatched) when no sector is given. Sites with no district yet are listed but not mapped." className="text-muted"><Info size={15} aria-hidden /></span>}>
               <FlagshipList sites={flagshipsHere} unlocated={flagshipsUnlocated} onPickDistrict={(id) => setArea(id === areaCode ? null : id)} />
             </ChartCard>
           )}
@@ -262,46 +261,12 @@ export default function EconomyPage() {
         </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <ChartCard title="Where opportunities are lacking, by category"
-          subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · sites per 10,000 youth compared with Rwanda's rate for each category · click a cell to open it`}
-          loading={districtsLoading || statsLoading}
-          action={<span title={`Each cell is the district's rate per 10,000 youth divided by Rwanda's rate for that category. Amber is below Rwanda. ${'Counts are what is mapped; low figures can mean the layer has not been collected there yet.'}`} className="text-muted"><Info size={15} aria-hidden /></span>}>
-          <EChart option={heatOpt} height={Math.max(260, matrix.rows.length * 24 + 110)} label="Opportunities per 10,000 youth compared with Rwanda, by district and category" onClick={openCell} />
-        </ChartCard>
-
-        <ChartCard title="Most lacking districts"
-          subtitle={`Categories under half of Rwanda's rate per 10,000 youth (categories mapped in ${MIN_COVERAGE}+ districts)`}
-          loading={districtsLoading || statsLoading}>
-          {lacking.length ? (
-            <ol className="divide-y divide-line/70">
-              {lacking.slice(0, 10).map((d, i) => (
-                <li key={d.id} className="flex items-start gap-3 py-2">
-                  <span className="tabular mt-0.5 w-5 shrink-0 text-right text-xs text-muted">{i + 1}</span>
-                  <div className="min-w-0 flex-1">
-                    <button type="button" onClick={() => setArea(d.id === areaCode ? null : d.id)}
-                      className={`text-left text-sm font-semibold hover:underline ${d.id === districtCode ? 'text-accent-strong' : 'text-ink'}`}>{d.name}</button>
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {d.lacking.map((c) => (
-                        <button key={c} type="button" onClick={() => setTab(c, d.id)} title={`Open ${sectorLabel(c)} for ${d.name}`}
-                          className="rounded-full bg-gap-soft px-2 py-0.5 text-[11px] font-medium text-gap transition hover:ring-1 hover:ring-[var(--gap)]">
-                          {SHORT[c]}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <span className="tabular inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-gap" title={`${d.lacking.length} categories under ${LACKING * 100}% of Rwanda's rate`}>
-                    <AlertTriangle size={12} aria-hidden />{d.lacking.length}
-                  </span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="py-6 text-center text-sm text-muted">No district is under half of Rwanda&apos;s rate in a well-mapped category.</p>
-          )}
-          <p className="mt-3 border-t border-line pt-2 text-[11px] leading-relaxed text-muted">Counts are what is mapped; low figures can mean the layer has not been collected there yet.</p>
-        </ChartCard>
-      </div>
+      <ChartCard title="Opportunities per 10,000 youth, by district and category"
+        subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · each category shaded on its own scale, darker for more · click a cell to open it`}
+        loading={districtsLoading || statsLoading}
+        action={<span title="Each cell is the district's mapped sites per 10,000 youth for that category, shaded against the district with the most in the same category. Counts are what is mapped; low figures can mean the layer has not been collected there yet." className="text-muted"><Info size={15} aria-hidden /></span>}>
+        <EChart option={heatOpt} height={Math.max(260, matrix.rows.length * 24 + 110)} label="Opportunities per 10,000 youth, by district and category" onClick={openCell} />
+      </ChartCard>
       </>)}
     </div>
   );

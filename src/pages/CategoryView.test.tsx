@@ -41,13 +41,13 @@ describe('CategoryView', () => {
     expect(screen.getByText(/low figures can mean the layer has not been collected there yet/i)).toBeInTheDocument();
   });
 
-  it('gives a picked district its rank and the sites it needs to reach Rwanda', () => {
+  it('gives a picked district its rank among its province, with no comparison to a national rate', () => {
     const area: Area = { code: '22', level: 'district', names: { province: 'Southern', district: 'Gisagara' }, districtIds: ['22'] };
     setup({ area });
     // Ranked within its province: Nyanza first, Gisagara second.
-    expect(screen.getByText('2 of 2')).toBeInTheDocument();
-    const card = screen.getByText(/to reach rwanda's rate/i).parentElement!;
-    expect(within(card).getByText('10')).toBeInTheDocument();
+    const card = screen.getByText(/rank per 10,000 youth/i).parentElement!;
+    expect(within(card).getByText('2 of 2')).toBeInTheDocument();
+    expect(screen.queryByText(/rwanda's rate|compared with rwanda|vs rwanda|×/i)).toBeNull();
     expect(screen.getByTestId('map')).toHaveTextContent('sites view');
   });
 
@@ -56,6 +56,20 @@ describe('CategoryView', () => {
     setup({ area, areaData: { rings: null, counts: new Map([['mining-sites', 4]]), spatialIds: new Map(), loading: false } });
     expect(screen.getByText('4')).toBeInTheDocument();
     expect(screen.getByText(/youth is known per district only/i)).toBeInTheDocument();
+  });
+
+  it('shows food basket hectares by crop and per district on the Agriculture tab', () => {
+    const site = (district_id: string, area_ha: number) => ({
+      type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [30, -2] },
+      properties: { district_id, area_ha, crops_a: ['Maize'], surveyed: true },
+    });
+    setup({ cat: 'agriculture', stats: [], foodBasket: { type: 'FeatureCollection', features: [site('11', 12), site('21', 3)] } });
+    expect(screen.getByText('Food basket crops by area')).toBeInTheDocument();
+    expect(screen.getByText(/15 ha in all/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /food basket hectares by crop and season/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Food basket hectares per district' })).toBeInTheDocument();
+    // Districts with no area have no box in the treemap, so they are named under it.
+    expect(screen.getByText('No area recorded: Gasabo, Gisagara.')).toBeInTheDocument();
   });
 
   it('says so when nothing of the category is mapped', () => {

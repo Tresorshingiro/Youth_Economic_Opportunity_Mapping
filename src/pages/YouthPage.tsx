@@ -11,7 +11,7 @@ import { useDistrictLabour } from '../hooks/useDistrictLabour';
 import { neetRank } from '../data/labour';
 import { useDistricts } from '../hooks/useDistricts';
 import { useDistrictSelection } from '../hooks/useDistrictSelection';
-import { AGE_GROUPS, groupCount, groupLabel, provinceForSelection, summarize, type AgeFilter, type SexFilter } from '../data/youth';
+import { AGE_GROUPS, groupCount, groupLabel, provinceForSelection, provinceGroups, sexNoun, summarize, type AgeFilter, type SexFilter } from '../data/youth';
 import { compact, fmt, pct } from '../lib/format';
 import { useTheme } from '../theme';
 import YouthMap, { type YouthMetric } from '../maps/YouthMap';
@@ -119,7 +119,7 @@ export default function YouthPage() {
   const basketPending = !layerStats.some((s) => s.key === 'food-basket');
 
   const rankOpt = useMemo(() => districtRankOption(scoped, selected, mode, age, sex), [scoped, selected, mode, age, sex]);
-  // The age group and sex picked above the map: they apply to the map, the district ranking and the first card.
+  // The age group and sex picked above the map: they apply to the map, the cards and every population chart.
   const filtered = age !== 'all' || sex !== 'all';
   const group = groupLabel(age, sex);
   const groupHere = summary ? (sel ? groupCount(sel, age, sex) : scoped.reduce((a, d) => a + groupCount(d, age, sex), 0)) : 0;
@@ -131,10 +131,20 @@ export default function YouthPage() {
     return { female, male, both: female + male };
   }, [sel, scoped, age]);
   const ageTag = age === 'all' ? '' : ` · ${AGE_GROUPS[age]}`;
-  const provOpt = useMemo(() => (national ? provinceOption(national.byProvince, mode, province) : {}), [national, mode, province]);
-  const ageOpt = useMemo(() => (summary ? ageOption(summary.byAge, mode) : {}), [summary, mode]);
-  const sexOpt = useMemo(() => (summary ? ageSexOption(summary.sexByAge, mode) : {}), [summary, mode]);
-  const mixOpt = useMemo(() => ageMixOption(scoped, selected, mode, showAllMix), [scoped, selected, mode, showAllMix]);
+  // The age group and sex picked above the map reach every chart of the population: the province donut counts that
+  // group, the age donut splits that sex, and the comparison charts fade what was not picked.
+  const groupCaption = `${sexNoun(sex)}${ageTag}`;
+  const provOpt = useMemo(
+    () => (districts.length ? provinceOption(provinceGroups(districts, age, sex), mode, province, groupCaption) : {}),
+    [districts, age, sex, mode, province, groupCaption],
+  );
+  const ageOpt = useMemo(
+    () => (summary ? ageOption(sex === 'all' ? summary.byAge : summary.sexByAge[sex], mode, age, sexNoun(sex)) : {}),
+    [summary, mode, age, sex],
+  );
+  const sexOpt = useMemo(() => (summary ? ageSexOption(summary.sexByAge, mode, age, sex) : {}), [summary, mode, age, sex]);
+  const mixOpt = useMemo(() => ageMixOption(scoped, selected, mode, showAllMix, age, sex), [scoped, selected, mode, showAllMix, age, sex]);
+  const sexTag = sex === 'female' ? ' · young women' : sex === 'male' ? ' · young men' : '';
 
   const pickByName = (name: string) => {
     const d = districts.find((x) => x.name === name);
@@ -269,15 +279,17 @@ export default function YouthPage() {
 
         <div className="space-y-4">
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-            <ChartCard title="Youth by province" subtitle={province === 'all' ? 'National' : `National · ${province} share`} loading={loading}>
-              <EChart option={provOpt} height={190} label="Youth population by province" />
+            <ChartCard title={filtered ? `${group} by province` : 'Youth by province'}
+              subtitle={province === 'all' ? 'National' : `National · ${province} share`} loading={loading}>
+              <EChart option={provOpt} height={190} label={`${group} by province`} />
             </ChartCard>
-            <ChartCard title="Youth by age group" subtitle={scopeLabel} loading={loading}>
-              <EChart option={ageOpt} height={190} label={`Youth by age group, ${scopeLabel}`} />
+            <ChartCard title={sex === 'female' ? 'Young women by age group' : sex === 'male' ? 'Young men by age group' : 'Youth by age group'}
+              subtitle={`${scopeLabel}${age === 'all' ? '' : ` · ${AGE_GROUPS[age]} highlighted`}`} loading={loading}>
+              <EChart option={ageOpt} height={190} label={`${sexNoun(sex)} by age group, ${scopeLabel}`} />
             </ChartCard>
           </div>
 
-          <ChartCard title="Age group by sex" subtitle={scopeLabel} loading={loading}>
+          <ChartCard title="Age group by sex" subtitle={`${scopeLabel}${filtered ? ` · ${group} highlighted` : ''}`} loading={loading}>
             <EChart option={sexOpt} height={240} label={`Youth by age group and sex, ${scopeLabel}`} />
           </ChartCard>
 
@@ -294,7 +306,9 @@ export default function YouthPage() {
             </ChartCard>
           )}
 
-          <ChartCard title="Age mix per district" subtitle={showAllMix ? 'All districts' : 'Ten largest districts'} loading={loading}
+          <ChartCard title={`Age mix per district${sexTag}`}
+            subtitle={`${showAllMix ? 'All districts' : `Ten with the most ${age === 'all' ? sexNoun(sex) : `${sexNoun(sex)} aged ${AGE_GROUPS[age]}`}`}${province === 'all' ? '' : ` · ${province}`}`}
+            loading={loading}
             action={
               <button type="button" onClick={() => setShowAllMix((s) => !s)} className="text-xs font-medium text-accent hover:text-accent-strong">
                 {showAllMix ? 'Show top 10' : 'Show all'}

@@ -7,7 +7,7 @@ import { compact, fmt } from '../lib/format';
 import type { Mode } from '../theme';
 import { chartTheme, escapeHtml, tipRow, tipTitle } from './base';
 
-/** Below Rwanda's rate: one warm tone everywhere, always with a label beside it. */
+/** A warning tone for layers collected in only a few districts, always with a label beside it. */
 export const GAP_COLOR = { light: '#d97706', dark: '#fbbf24' } as const;
 
 /** Short category names for the heatmap's columns. */
@@ -16,19 +16,19 @@ export const SHORT: Record<SectorId, string> = {
   tourism: 'Tourism', health: 'Health', education: 'Skills', transport: 'Transport', partners: 'Partners',
 };
 
-const ratioText = (r: number | null) => (r === null ? '—' : `${r < 10 ? r.toFixed(1) : Math.round(r)}× Rwanda`);
+/** 1st, 2nd, 3rd, 4th, 11th, 21st … */
+const ordinal = (n: number) => {
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  return `${n}${teen ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
+};
 
-/**
- * Districts by sites per 10,000 youth, best first, with Rwanda's rate as a dashed line; districts below it
- * in the gap colour.
- */
-export function gapRankOption(rows: DistrictRate[], national: number | null, selected: string | null, mode: Mode, color: string): EChartsCoreOption {
+/** Districts by sites per 10,000 youth, most first, in the category's colour. */
+export function gapRankOption(rows: DistrictRate[], selected: string | null, mode: Mode, color: string): EChartsCoreOption {
   const t = chartTheme(mode);
   const shown = rows.filter((r) => r.rate !== null);
-  const gap = GAP_COLOR[mode];
   return {
     animationDuration: 300,
-    grid: { left: 4, right: 56, top: national !== null ? 22 : 4, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 56, top: 4, bottom: 4, containLabel: true },
     tooltip: {
       ...t.tooltip,
       trigger: 'axis',
@@ -36,7 +36,7 @@ export function gapRankOption(rows: DistrictRate[], national: number | null, sel
       formatter: (ps: { dataIndex: number }[]) => {
         const r = shown[ps[0].dataIndex];
         return tipTitle(r.name) + tipRow(color, 'Per 10,000 youth', fmtDensity(r.rate!)) + tipRow(t.c.muted, 'Sites', fmt(r.count)) +
-          tipRow(t.c.muted, 'Youth (16–30)', fmt(r.youth)) + tipRow((r.ratio ?? 1) < 1 ? gap : color, 'Compared with Rwanda', ratioText(r.ratio)) +
+          tipRow(t.c.muted, 'Youth (16–30)', fmt(r.youth)) +
           `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(r.province)} · click to pick</div>`;
       },
     },
@@ -50,26 +50,24 @@ export function gapRankOption(rows: DistrictRate[], national: number | null, sel
       cursor: 'pointer',
       data: shown.map((r) => ({
         value: r.rate!,
-        itemStyle: { color: r.ratio !== null && r.ratio < 1 ? gap : color, borderRadius: [0, 4, 4, 0], opacity: selected === null || r.id === selected ? 1 : 0.4 },
+        itemStyle: { color, borderRadius: [0, 4, 4, 0], opacity: selected === null || r.id === selected ? 1 : 0.4 },
       })),
       label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => fmtDensity(p.value) },
-      markLine: national !== null
-        ? { silent: true, symbol: 'none', lineStyle: { type: 'dashed', color: t.c.ink2, width: 1 }, label: { formatter: `Rwanda ${fmtDensity(national)}`, color: t.c.ink2, fontSize: 10, position: 'end' }, data: [{ xAxis: national }] }
-        : undefined,
     }],
   };
 }
 
 /**
- * Every district against every category: the cell is the district's rate as a multiple of Rwanda's for
- * that category (capped at 2). Cell names are "<district id>|<category>", so a click can open the tab.
+ * Every district against every category: each cell is shaded by the district's rate per 10,000 youth as a share
+ * of the highest district rate in that category, so every column uses its own scale. Cell names are
+ * "<district id>|<category>", so a click can open the tab.
  */
 export function heatmapOption(m: GapMatrix, mode: Mode, selected: string | null): EChartsCoreOption {
   const t = chartTheme(mode);
   const dark = mode === 'dark';
-  const data = m.rows.flatMap((r, y) => r.cells.flatMap((c, x) => (c.ratio === null ? [] : [{
+  const data = m.rows.flatMap((r, y) => r.cells.flatMap((c, x) => (c.share === null ? [] : [{
     name: `${r.id}|${c.cat}`,
-    value: [x, y, Math.min(2, Math.round(c.ratio * 100) / 100)] as [number, number, number],
+    value: [x, y, Math.round(c.share * 100) / 100] as [number, number, number],
     itemStyle: selected && r.id === selected ? { borderColor: t.c.ink, borderWidth: 2 } : undefined,
   }])));
   return {
@@ -83,11 +81,9 @@ export function heatmapOption(m: GapMatrix, mode: Mode, selected: string | null)
         const r = m.rows.find((x) => x.id === id);
         const c = r?.cells.find((x) => x.cat === cat);
         if (!r || !c) return '';
-        const nat = m.national[cat];
         return tipTitle(`${r.name} · ${sectorLabel(cat)}`) + tipRow(t.c.muted, 'Sites', fmt(c.count)) +
-          tipRow(t.c.muted, 'Per 10,000 youth', c.rate === null ? '—' : fmtDensity(c.rate)) +
-          tipRow(t.c.muted, 'Rwanda', nat == null ? '—' : fmtDensity(nat)) +
-          tipRow((c.ratio ?? 1) < 1 ? GAP_COLOR[mode] : t.c.accent, 'Compared with Rwanda', ratioText(c.ratio)) +
+          tipRow(t.c.accent, 'Per 10,000 youth', c.rate === null ? '—' : fmtDensity(c.rate)) +
+          (c.rank !== null && c.count > 0 ? tipRow(t.c.muted, 'Place among these districts', `${ordinal(c.rank)} of ${m.rated[cat] ?? '—'}`) : '') +
           `<div style="color:${t.c.muted};margin-top:4px">Click to open ${escapeHtml(sectorLabel(cat))} for ${escapeHtml(r.name)}</div>`;
       },
     },
@@ -103,11 +99,12 @@ export function heatmapOption(m: GapMatrix, mode: Mode, selected: string | null)
       itemHeight: 12,
       textStyle: { color: t.c.ink2, fontSize: 11 },
       pieces: [
+        // Shares of the column's highest rate: one hue, more is darker (brighter in dark mode).
         { lte: 0, label: 'None mapped', color: dark ? '#334155' : '#e2e8f0' },
-        { gt: 0, lt: 0.5, label: 'Under half of Rwanda', color: dark ? '#b45309' : '#d97706' },
-        { gte: 0.5, lt: 1, label: 'Below Rwanda', color: dark ? '#78350f' : '#fcd34d' },
-        { gte: 1, lt: 1.5, label: 'Around Rwanda', color: dark ? '#3730a3' : '#c7d2fe' },
-        { gte: 1.5, label: '1.5× Rwanda or more', color: dark ? '#6366f1' : '#4f46e5' },
+        { gt: 0, lt: 0.25, label: 'Fewest', color: dark ? '#312e81' : '#e0e7ff' },
+        { gte: 0.25, lt: 0.5, label: 'Fewer', color: dark ? '#4338ca' : '#a5b4fc' },
+        { gte: 0.5, lt: 0.75, label: 'More', color: dark ? '#6366f1' : '#6366f1' },
+        { gte: 0.75, label: 'Most', color: dark ? '#a5b4fc' : '#3730a3' },
       ],
     },
     series: [{

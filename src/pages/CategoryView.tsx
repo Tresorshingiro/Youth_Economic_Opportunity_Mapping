@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Award, Info, MapPinned, Scale, Target, TrendingDown, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Award, Info, MapPinned, TrendingDown, TrendingUp } from 'lucide-react';
 import EChart from '../components/EChart';
 import { ChartCard, KpiCard } from '../components/Cards';
 import Segmented from '../components/Segmented';
-import DistrictTable, { ratioLabel } from '../components/DistrictTable';
+import DistrictTable from '../components/DistrictTable';
 import FlagshipList from '../components/FlagshipList';
 import { breakdownOption, gapRankOption, GAP_COLOR } from '../charts/gapCharts';
-import { cropsOption, industryOption } from '../charts/economyCharts';
+import { cropHectaresOption, cropsOption, fmtHa, foodBasketTreemapOption, industryOption } from '../charts/economyCharts';
+import { hectaresByDistrict, siteHa } from '../data/foodBasket';
 import { LAYERS, layerPath, layerWhere, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
 import { areaLabel, areaShortLabel, PROVINCES, type Area } from '../data/area';
 import type { LayerStats } from '../data/economy';
 import { densityValues, fmtDensity, type DensityMeasure } from '../data/density';
-import { categoryCounts, districtRates, nationalRate, PER, sitesToNational, MIN_COVERAGE } from '../data/gaps';
+import { categoryCounts, districtRates, PER, MIN_COVERAGE } from '../data/gaps';
 import { defaultFilter, selectSector, type SectorFilter } from '../data/sectorFilter';
 import { flagshipsInArea, located, type FlagshipSet } from '../data/flagships';
 import type { District } from '../data/youth';
@@ -42,8 +43,8 @@ export const DATA_NOTE = 'Counts are what is mapped; low figures can mean the la
 const PARKS_DEF = LAYERS.find((l) => l.key === 'industrial-parks')!;
 
 /**
- * One category, built around the Minister's question: where are its opportunities for young people, and
- * where are they lacking? Every rate is sites per 10,000 youth (16–30), compared with Rwanda's rate.
+ * One category, built around the Minister's question: where are its opportunities for young people? Every rate
+ * is sites per 10,000 youth (16–30); districts are compared with each other, never with a national benchmark.
  */
 export default function CategoryView({ cat, stats, districts, area, areaData, whereCtx, foodBasket, flagships, industries, loading, onPickArea }: CategoryViewProps) {
   const { mode } = useTheme();
@@ -57,11 +58,10 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
   const districtCode = area && area.code.length >= 2 ? area.code.slice(0, 2) : null;
   const pickedDistrict = districtCode ? districts.find((d) => d.id === districtCode) ?? null : null;
 
-  // Rates: per district, against Rwanda's rate for this category.
+  // Rates per district for this category.
   const counts = useMemo(() => categoryCounts(stats, cat), [stats, cat]);
-  const national = useMemo(() => nationalRate(counts, districts), [counts, districts]);
   const scopeDistricts = useMemo(() => (provinceCode ? districts.filter((d) => d.id.startsWith(provinceCode)) : districts), [districts, provinceCode]);
-  const rows = useMemo(() => districtRates(counts, scopeDistricts, national), [counts, scopeDistricts, national]);
+  const rows = useMemo(() => districtRates(counts, scopeDistricts), [counts, scopeDistricts]);
   const rated = rows.filter((r) => r.rate !== null);
   const anything = rated.some((r) => r.count > 0);
   const best = anything ? rated[0] : undefined;
@@ -90,8 +90,6 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     : area.level === 'province' || area.level === 'district' ? districts.filter((d) => area.districtIds.includes(d.id)).reduce((a, d) => a + (d.total || 0), 0)
       : null;
   const areaRate = areaYouth ? (sites / areaYouth) * PER : null;
-  const areaRatio = areaRate !== null && national ? areaRate / national : null;
-  const toReach = picked ? sitesToNational(picked, national) : 0;
   const rankWithin = provinceName ? `districts in ${provinceName}` : 'districts';
 
   // The map: this category alone. Districts shaded per 10,000 youth by default; the sites themselves once a
@@ -118,18 +116,24 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     };
   }, [cat, area, whereCtx]);
 
-  const rankOpt = useMemo(() => gapRankOption(rows, national, districtCode, mode, color), [rows, national, districtCode, mode, color]);
+  const rankOpt = useMemo(() => gapRankOption(rows, districtCode, mode, color), [rows, districtCode, mode, color]);
   const pickDistrict = (id: string) => onPickArea(id === districtCode ? null : id);
   const pickByName = (name: string) => {
     const d = districts.find((x) => x.name === name);
     if (d) pickDistrict(d.id);
   };
   const basketHere = useMemo(() => (cat === 'agriculture' ? basketInArea(foodBasket, area) : []), [cat, foodBasket, area]);
+  const haHere = useMemo(() => basketHere.reduce((a, s) => a + siteHa(s), 0), [basketHere]);
+  const cropHaOpt = useMemo(() => cropHectaresOption(basketHere, mode), [basketHere, mode]);
+  const basketHa = useMemo(
+    () => (cat === 'agriculture' && foodBasket ? hectaresByDistrict(foodBasket.features, scopeDistricts) : []),
+    [cat, foodBasket, scopeDistricts],
+  );
+  const basketHaNone = basketHa.filter((d) => d.ha <= 0);
+  const treemapOpt = useMemo(() => foodBasketTreemapOption(basketHa, districtCode, mode), [basketHa, districtCode, mode]);
   const flagshipsHere = useMemo(() => (cat === 'agriculture' ? flagshipsInArea(flagships?.sites ?? [], area) : []), [cat, flagships, area]);
   const flagshipsUnlocated = cat === 'agriculture' && !area ? (flagships?.sites ?? []).filter((s) => located(s) === 'none') : [];
   const healthRows = cat === 'health' ? counted.map((l) => ({ value: l.title, count: byLayer.get(l.key) ?? 0 })).sort((a, b) => b.count - a.count) : [];
-
-  const gapText = (r: number | null) => (r === null ? '' : r < 1 ? 'text-gap' : 'text-accent-strong');
 
   return (
     <div className="space-y-4">
@@ -139,29 +143,17 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             <span aria-hidden className="h-4 w-1 rounded-full" style={{ background: color }} />
             {label} <span className="font-normal text-muted">· {scopeLabel}</span>
           </h2>
-          <p className="mt-0.5 text-xs text-muted sm:text-[13px]">Where {label.toLowerCase()} opportunities are, and where they are lacking, compared with the young people living there.</p>
+          <p className="mt-0.5 text-xs text-muted sm:text-[13px]">Where {label.toLowerCase()} opportunities are mapped, compared with the young people living there.</p>
         </div>
-        {national !== null && (
-          <p className="tabular rounded-full border border-line bg-card px-3 py-1 text-xs text-ink2 shadow-sm">
-            Rwanda: <b className="text-ink">{fmtDensity(national)}</b> per 10,000 youth
-          </p>
-        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         <KpiCard accent loading={loading} icon={<MapPinned size={13} />} label={`Sites mapped · ${shortLabel}`} value={fmt(sites)}
           sub={areaRate !== null ? `${fmtDensity(areaRate)} per 10,000 youth · ${fmt(areaYouth!)} youth` : 'Youth is known per district only'}
           title={`${label} sites mapped here${layers.some((l) => l.defaultHidden) ? ' (Bralirwa selling points not counted)' : ''}. The rate uses the youth (16–30) population.`} />
-        {area ? (
-          <KpiCard loading={loading} icon={<Scale size={13} />} label={`Compared with Rwanda · ${areaRate === null && pickedDistrict ? pickedDistrict.name : shortLabel}`}
-            value={<span className={gapText(areaRate === null ? picked?.ratio ?? null : areaRatio)}>{(areaRate === null ? picked?.count : sites) === 0 ? 'None mapped' : ratioLabel(areaRate === null ? picked?.ratio ?? null : areaRatio)}</span>}
-            sub={national !== null ? `Rwanda: ${fmtDensity(national)} per 10,000 youth` : ''}
-            title="The rate per 10,000 youth here, divided by Rwanda's rate for this category. Under 1× means fewer opportunities per young person than the country as a whole." />
-        ) : (
-          <KpiCard loading={loading} icon={<AlertTriangle size={13} />} label="Districts with none mapped" value={`${none} of ${rated.length}`}
-            sub={national !== null ? `Rwanda: ${fmtDensity(national)} per 10,000 youth` : ''}
-            title={`Districts with no ${label.toLowerCase()} site on record. ${DATA_NOTE}`} />
-        )}
+        <KpiCard loading={loading} icon={<AlertTriangle size={13} />} label={provinceName ? `Districts with none mapped · ${provinceName}` : 'Districts with none mapped'}
+          value={`${none} of ${rated.length}`} sub={`No ${label.toLowerCase()} site on record`}
+          title={`Districts with no ${label.toLowerCase()} site on record. ${DATA_NOTE}`} />
         {picked ? (
           <KpiCard loading={loading} icon={<Award size={13} />} label={`Rank per 10,000 youth · ${picked.name}`} value={pickedRank >= 0 ? `${pickedRank + 1} of ${rated.length}` : '—'}
             sub={picked.rate !== null ? `${fmtDensity(picked.rate)} per 10,000 youth · ${fmt(picked.count)} sites` : ''}
@@ -171,15 +163,9 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             sub={best ? `${fmtDensity(best.rate!)} per 10,000 youth · ${fmt(best.count)} sites` : ''}
             title={`The ${rankWithin.replace('districts', 'district')} with the most ${label.toLowerCase()} sites per young person.`} />
         )}
-        {picked ? (
-          <KpiCard loading={loading} icon={<Target size={13} />} label={`To reach Rwanda's rate · ${picked.name}`} value={toReach > 0 ? fmt(toReach) : 'Reached'}
-            sub={toReach > 0 ? `more sites for its ${fmt(picked.youth)} youth` : `At or above ${national !== null ? fmtDensity(national) : 'the national rate'} per 10,000 youth`}
-            title={`Sites this district would need, for its youth population, to match Rwanda's rate. ${DATA_NOTE}`} />
-        ) : (
-          <KpiCard loading={loading} icon={<TrendingDown size={13} />} label="Most lacking" value={worst?.name ?? '—'}
-            sub={worst ? `${fmtDensity(worst.rate!)} per 10,000 youth · ${worst.count === 0 ? 'none mapped' : `${ratioLabel(worst.ratio)} Rwanda`}` : ''}
-            title={`The ${rankWithin.replace('districts', 'district')} with the fewest sites per young person. ${DATA_NOTE}`} />
-        )}
+        <KpiCard loading={loading} icon={<TrendingDown size={13} />} label="Fewest per 10,000 youth" value={worst?.name ?? '—'}
+          sub={worst ? `${fmtDensity(worst.rate!)} per 10,000 youth · ${worst.count === 0 ? 'none mapped' : `${fmt(worst.count)} sites`}` : ''}
+          title={`The ${rankWithin.replace('districts', 'district')} with the fewest sites per young person. ${DATA_NOTE}`} />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
@@ -199,10 +185,10 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
         </div>
 
         <ChartCard title={`${label} per 10,000 youth, by district`}
-          subtitle={<>{provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · <span className="font-medium text-gap">amber</span> is below Rwanda&apos;s rate · click to pick</>}
+          subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'}, most first · click to pick`}
           loading={loading}>
           {anything ? (
-            <EChart option={rankOpt} height={Math.max(180, rated.length * 22 + 34)} label={`${label} sites per 10,000 youth by district, with Rwanda's rate`} onClick={pickByName} />
+            <EChart option={rankOpt} height={Math.max(180, rated.length * 22 + 16)} label={`${label} sites per 10,000 youth by district`} onClick={pickByName} />
           ) : (
             <p className="py-8 text-center text-sm text-muted">Nothing mapped for {label} in {provinceName ?? 'Rwanda'} yet.</p>
           )}
@@ -287,6 +273,30 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
               : <p className="py-6 text-center text-sm text-muted">No food basket sites mapped in {shortLabel}.</p>}
           </ChartCard>
         )}
+        {cat === 'agriculture' && foodBasket && (
+          <ChartCard title="Food basket crops by area"
+            subtitle={`Hectares of the sites growing each crop, by season · ${scopeLabel}${haHere ? ` · ${fmtHa(haHere)} in all` : ''}`}
+            action={<span title="The survey records one area per site, not per crop: a site growing several crops counts its whole area under each, so the bars add up to more than the land itself." className="text-muted"><Info size={15} aria-hidden /></span>}>
+            {haHere > 0
+              ? <EChart option={cropHaOpt} height={320} label={`Food basket hectares by crop and season, ${scopeLabel}`} />
+              : <p className="py-6 text-center text-sm text-muted">No food basket area recorded in {shortLabel}.</p>}
+          </ChartCard>
+        )}
+        {cat === 'agriculture' && foodBasket && (
+          <ChartCard title="Food basket area per district" className="lg:col-span-2"
+            subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · each box sized by its hectares, darker green for more · click to pick`}>
+            {basketHa.length > basketHaNone.length ? (
+              <EChart option={treemapOpt} height={provinceName ? 320 : 440} label="Food basket hectares per district" onClick={pickByName} />
+            ) : (
+              <p className="py-6 text-center text-sm text-muted">No food basket area recorded in {provinceName ?? 'Rwanda'}.</p>
+            )}
+            {basketHaNone.length > 0 && basketHa.length > basketHaNone.length && (
+              <p className="mt-2 text-[11px] leading-relaxed text-muted">
+                No area recorded: {basketHaNone.map((d) => d.name).join(', ')}.
+              </p>
+            )}
+          </ChartCard>
+        )}
         {cat === 'agriculture' && flagships && (
           <ChartCard title="Youth agri flagship projects" subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel}`}>
             <FlagshipList sites={flagshipsHere} unlocated={flagshipsUnlocated} onPickDistrict={(id) => pickDistrict(id)} />
@@ -295,8 +305,8 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
       </div>
 
       <ChartCard title="All districts compared" loading={loading}
-        subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · sites per 10,000 youth and against Rwanda's rate · click a column to sort, a row to pick`}>
-        <DistrictTable rows={rows} national={national} selected={districtCode} onPick={pickDistrict} />
+        subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · sites per 10,000 youth · click a column to sort, a row to pick`}>
+        <DistrictTable rows={rows} selected={districtCode} onPick={pickDistrict} />
       </ChartCard>
 
       <p className="flex items-start gap-2 text-xs text-muted"><Info size={13} className="mt-px shrink-0" aria-hidden />{DATA_NOTE}</p>

@@ -87,6 +87,40 @@ export function buildFoodBasket(rows: Record<string, unknown>[], shapes: Distric
   return { type: 'FeatureCollection', features, updated: updated ? new Date(updated).toISOString().slice(0, 10) : undefined };
 }
 
+/** A site's recorded area in hectares, or 0 when none was recorded. */
+export function siteHa(s: Feature<Point, FoodBasketProps>): number {
+  const ha = Number(s.properties.area_ha);
+  return Number.isFinite(ha) && ha > 0 ? ha : 0;
+}
+
+export interface DistrictHectares {
+  id: string;
+  name: string;
+  province: string;
+  /** Total recorded area of its sites. */
+  ha: number;
+  /** Its sites, and how many of them have an area recorded. */
+  sites: number;
+  measured: number;
+}
+
+/** Food basket hectares for each district given (none recorded: 0), largest first. */
+export function hectaresByDistrict(
+  sites: Feature<Point, FoodBasketProps>[],
+  districts: { id: string; name: string; province: string }[],
+): DistrictHectares[] {
+  const by = new Map(districts.map((d) => [d.id, { ...d, ha: 0, sites: 0, measured: 0 }]));
+  for (const s of sites) {
+    const e = by.get(s.properties.district_id);
+    if (!e) continue;
+    const ha = siteHa(s);
+    e.sites += 1;
+    e.ha += ha;
+    if (ha > 0) e.measured += 1;
+  }
+  return [...by.values()].sort((a, b) => b.ha - a.ha || a.name.localeCompare(b.name));
+}
+
 /**
  * GeoJSON text for the map layer. GeoJSONLayer cannot hold list attributes, so
  * lists become readable text, and each site gets a survey status so sites

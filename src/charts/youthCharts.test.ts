@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ageMixOption, ageOption, ageSexOption, districtRankOption, neetRankOption, provinceOption } from './youthCharts';
-import type { District } from '../data/youth';
+import { provinceGroups, type District } from '../data/youth';
 
 const make = (i: number): District => ({
   id: String(11 + i),
@@ -147,5 +147,42 @@ describe('neetRankOption by sex', () => {
     expect(o.yAxis.data).toEqual(['B', 'A']);
     expect(o.series[0].data.map((d) => d.value)).toEqual([300, 100]);
     expect(o.series[0].name).toBe('NEET young women');
+  });
+});
+
+describe('the age and sex filter reaches the population charts', () => {
+  const two = [
+    { ...make(0), id: 'a', name: 'A', province: 'Eastern Province', sexByAge: { male: [10, 20, 30] as [number, number, number], female: [1, 2, 300] as [number, number, number] } },
+    { ...make(1), id: 'b', name: 'B', province: 'City of Kigali', sexByAge: { male: [100, 200, 300] as [number, number, number], female: [5, 5, 5] as [number, number, number] } },
+  ];
+
+  it('counts only the picked group per province, each province keeping its colour', () => {
+    const groups = provinceGroups(two, 2, 'female');
+    expect(groups).toEqual([{ name: 'Eastern Province', total: 300 }, { name: 'City of Kigali', total: 5 }]);
+    const all = provinceOption(provinceGroups(two), 'light') as unknown as { series: { data: { name: string; itemStyle: { color: string } }[] }[] };
+    const women = provinceOption(groups, 'light', 'all', 'young women') as unknown as { series: { data: { name: string; itemStyle: { color: string } }[] }[]; title: { subtext: string } };
+    const color = (o: typeof all, n: string) => o.series[0].data.find((d) => d.name === n)!.itemStyle.color;
+    expect(color(women, 'Kigali')).toBe(color(all, 'Kigali'));
+    expect(women.title.subtext).toBe('young women');
+  });
+
+  it('highlights the picked age group in the age donut', () => {
+    const o = ageOption([10, 20, 30], 'light', 1, 'young men') as unknown as { title: { text: string; subtext: string }; series: { data: { itemStyle: { opacity: number } }[] }[] };
+    expect(o.title).toMatchObject({ text: '33%', subtext: '21–25' });
+    expect(o.series[0].data.map((d) => d.itemStyle.opacity)).toEqual([0.25, 1, 0.25]);
+  });
+
+  it('fades the sex and age groups not picked in the age-by-sex bars', () => {
+    const o = ageSexOption({ male: [1, 2, 3], female: [4, 5, 6] }, 'light', 0, 'female') as unknown as Opt;
+    const op = (s: number) => o.series[s].data.map((d) => (d as Bar).itemStyle.opacity);
+    expect(op(0)).toEqual([0.22, 0.22, 0.22]);
+    expect(op(1)).toEqual([1, 0.22, 0.22]);
+  });
+
+  it('uses the picked sex in the age mix, ranked by the picked age group', () => {
+    const o = ageMixOption(two, null, 'light', true, 2, 'female') as unknown as Opt;
+    expect(o.yAxis.data).toEqual(['A', 'B']);
+    expect(o.series.map((s) => (s.data[1] as Bar).value)).toEqual([5, 5, 5]);
+    expect(o.series.map((s) => (s.data[0] as Bar).itemStyle.opacity)).toEqual([0.2, 0.2, 1]);
   });
 });

@@ -1,5 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core';
-import { AGE_GROUPS, groupCount, groupLabel, type AgeFilter, type District, type SexFilter } from '../data/youth';
+import { AGE_GROUPS, ageCounts, groupCount, groupLabel, sexNoun, type AgeFilter, type District, type SexFilter } from '../data/youth';
 import { compact, fmt, pct } from '../lib/format';
 import type { Mode } from '../theme';
 import { FONT, chartTheme, escapeHtml, tipRow, tipTitle } from './base';
@@ -23,6 +23,8 @@ export function shortProvince(name: string): string {
 }
 
 const PROVINCE_COLORS = ['#2563eb', '#f59e0b', '#16a34a', '#7c3aed', '#e11d48', '#0891b2'];
+/** Each province keeps its colour (the order they had by youth population), whatever a filter does to their sizes. */
+const PROVINCE_ORDER = ['Eastern', 'Western', 'Southern', 'Kigali', 'Northern'];
 
 /** All districts ranked by youth population; the selected one stays bright. */
 export function districtRankOption(
@@ -137,7 +139,8 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
     tooltip: {
       ...t.tooltip,
       trigger: 'item',
-      formatter: (p: { name: string; value: number; color: string }) => tipTitle(p.name) + tipRow(p.color, 'Youth', fmt(p.value)) + tipRow(p.color, 'Share', pct(p.value, total)),
+      formatter: (p: { name: string; value: number; color: string }) =>
+        tipTitle(p.name) + tipRow(p.color, center.charAt(0).toUpperCase() + center.slice(1), fmt(p.value)) + tipRow(p.color, 'Share', pct(p.value, total)),
     },
     // The legend starts to the right of the ring so labels never run into it.
     legend: { ...t.legend, orient: 'vertical', left: '52%', top: 'middle', itemGap: 8, formatter: (n: string) => {
@@ -165,19 +168,27 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
   };
 }
 
-/** National youth by province; province (a full name or 'all') is emphasised when chosen. */
-export function provinceOption(byProvince: { name: string; total: number }[], mode: Mode, province = 'all'): EChartsCoreOption {
-  return donut(mode, byProvince.map((p, i) => ({ name: shortProvince(p.name), value: p.total, color: PROVINCE_COLORS[i % PROVINCE_COLORS.length] })), 'youth',
+/**
+ * National youth (or one age/sex group) by province; province (a full name or 'all') is emphasised when chosen.
+ * Colours follow the province's name, so a filter that reorders the slices never repaints them.
+ */
+export function provinceOption(byProvince: { name: string; total: number }[], mode: Mode, province = 'all', caption = 'youth'): EChartsCoreOption {
+  const others = byProvince.map((p) => shortProvince(p.name)).filter((n) => !PROVINCE_ORDER.includes(n)).sort();
+  const colorOf = (n: string) => PROVINCE_COLORS[(PROVINCE_ORDER.includes(n) ? PROVINCE_ORDER.indexOf(n) : PROVINCE_ORDER.length + others.indexOf(n)) % PROVINCE_COLORS.length];
+  return donut(mode, byProvince.map((p) => ({ name: shortProvince(p.name), value: p.total, color: colorOf(shortProvince(p.name)) })), caption,
     province === 'all' ? null : shortProvince(province));
 }
 
-export function ageOption(byAge: [number, number, number] | number[], mode: Mode): EChartsCoreOption {
-  return donut(mode, AGE_GROUPS.map((g, i) => ({ name: g, value: byAge[i] ?? 0, color: AGE_COLORS[mode][i] })), 'youth');
+/** Youth per age group (for one sex, if the caption says so); a picked age group is emphasised. */
+export function ageOption(byAge: [number, number, number] | number[], mode: Mode, age: AgeFilter = 'all', caption = 'youth'): EChartsCoreOption {
+  return donut(mode, AGE_GROUPS.map((g, i) => ({ name: g, value: byAge[i] ?? 0, color: AGE_COLORS[mode][i] })), caption, age === 'all' ? null : AGE_GROUPS[age]);
 }
 
-export function ageSexOption(sexByAge: { male: number[]; female: number[] }, mode: Mode): EChartsCoreOption {
+/** Both sexes side by side per age group, kept for comparison; the age group and sex not picked fade. */
+export function ageSexOption(sexByAge: { male: number[]; female: number[] }, mode: Mode, age: AgeFilter = 'all', sex: SexFilter = 'all'): EChartsCoreOption {
   const t = chartTheme(mode);
   const col = SEX_COLORS[mode];
+  const faded = (k: 'male' | 'female', i: number) => (sex !== 'all' && sex !== k) || (age !== 'all' && age !== i);
   return {
     animationDuration: 300,
     grid: { left: 4, right: 8, top: 34, bottom: 4, containLabel: true },
@@ -193,12 +204,19 @@ export function ageSexOption(sexByAge: { male: number[]; female: number[] }, mod
         return tipTitle(`Age ${AGE_GROUPS[i]}`) + tipRow(col.male, 'Male', `${fmt(m)} · ${pct(m, m + f)}`) + tipRow(col.female, 'Female', `${fmt(f)} · ${pct(f, m + f)}`);
       },
     },
-    xAxis: { type: 'category', data: [...AGE_GROUPS], ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
+    xAxis: {
+      type: 'category', data: [...AGE_GROUPS], ...t.axis,
+      axisLabel: { ...t.axis.axisLabel, color: t.c.ink2, fontWeight: (v: string) => (age !== 'all' && v === AGE_GROUPS[age] ? 600 : 400) },
+    },
     yAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => compact(v) } },
     series: (['male', 'female'] as const).map((k) => ({
       type: 'bar',
       name: k === 'male' ? 'Male' : 'Female',
-      data: sexByAge[k],
+      data: sexByAge[k].map((v, i) => ({
+        value: v,
+        itemStyle: { opacity: faded(k, i) ? 0.22 : 1 },
+        label: { color: faded(k, i) ? t.c.muted : undefined },
+      })),
       barMaxWidth: 26,
       barGap: '12%',
       itemStyle: { color: col[k], borderRadius: [4, 4, 0, 0] },
@@ -207,14 +225,22 @@ export function ageSexOption(sexByAge: { male: number[]; female: number[] }, mod
   };
 }
 
-/** Age-group composition per district, stacked; top 10 by youth unless showAll. */
-export function ageMixOption(districts: District[], selected: string | null, mode: Mode, showAll: boolean): EChartsCoreOption {
+/**
+ * Age-group composition per district (of one sex, or both), stacked; top 10 by that group unless showAll.
+ * A picked age group stays strong and the others fade.
+ */
+export function ageMixOption(districts: District[], selected: string | null, mode: Mode, showAll: boolean, age: AgeFilter = 'all', sex: SexFilter = 'all'): EChartsCoreOption {
   const t = chartTheme(mode);
-  const sorted = [...districts].sort((a, b) => b.total - a.total);
+  const counts = new Map(districts.map((d) => [d.id, ageCounts(d, sex)]));
+  const sum = (d: District) => counts.get(d.id)!.reduce((a, b) => a + b, 0);
+  // Ranked by the picked age group when there is one, so the strong segment reads as a ranking.
+  const rankBy = (d: District) => (age === 'all' ? sum(d) : counts.get(d.id)![age]);
+  const sorted = [...districts].sort((a, b) => rankBy(b) - rankBy(a));
   let rows = showAll ? sorted : sorted.slice(0, 10);
   const sel = sorted.find((d) => d.id === selected);
   if (sel && !rows.includes(sel)) rows = [...rows.slice(0, 9), sel];
-  const keys = ['a16_20', 'a21_25', 'a26_30'] as const;
+  const keys = [0, 1, 2] as const;
+  const who = sexNoun(sex);
   return {
     animationDuration: 300,
     grid: { left: 4, right: 12, top: 30, bottom: 4, containLabel: true },
@@ -225,7 +251,8 @@ export function ageMixOption(districts: District[], selected: string | null, mod
       axisPointer: t.axisPointer,
       formatter: (ps: { dataIndex: number }[]) => {
         const d = rows[ps[0].dataIndex];
-        return tipTitle(d.name) + keys.map((k, i) => tipRow(AGE_COLORS[mode][i], AGE_GROUPS[i], `${fmt(d.age[k])} · ${pct(d.age[k], d.total)}`)).join('');
+        const c = counts.get(d.id)!;
+        return tipTitle(sex === 'all' ? d.name : `${d.name} · ${who}`) + keys.map((i) => tipRow(AGE_COLORS[mode][i], AGE_GROUPS[i], `${fmt(c[i])} · ${pct(c[i], sum(d))}`)).join('');
       },
     },
     xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => compact(v) } },
@@ -240,13 +267,16 @@ export function ageMixOption(districts: District[], selected: string | null, mod
         fontWeight: (v: string) => (sel && v === sel.name ? 600 : 400),
       },
     },
-    series: keys.map((k, i) => ({
+    series: keys.map((i) => ({
       type: 'bar',
       name: AGE_GROUPS[i],
       stack: 'age',
       barMaxWidth: 14,
       cursor: 'pointer',
-      data: rows.map((d) => ({ value: d.age[k], itemStyle: { opacity: selected === null || d.id === selected ? 1 : 0.45 } })),
+      data: rows.map((d) => {
+        const strong = (selected === null || d.id === selected) && (age === 'all' || age === i);
+        return { value: counts.get(d.id)![i], itemStyle: { opacity: strong ? 1 : age !== 'all' && age !== i ? 0.2 : 0.45 } };
+      }),
       itemStyle: { color: AGE_COLORS[mode][i], borderRadius: i === 2 ? [0, 4, 4, 0] : 0 },
     })),
   };

@@ -148,6 +148,22 @@ export function groupCount(d: District, age: AgeFilter = 'all', sex: SexFilter =
   return d.sexByAge[sex][age];
 }
 
+/** One age/sex group per province, largest first. */
+export function provinceGroups(districts: District[], age: AgeFilter = 'all', sex: SexFilter = 'all'): { name: string; total: number }[] {
+  const m = new Map<string, number>();
+  for (const d of districts) m.set(d.province, (m.get(d.province) ?? 0) + groupCount(d, age, sex));
+  return [...m].map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total);
+}
+
+/** A district's youth per age group [16–20, 21–25, 26–30], for one sex or both. */
+export function ageCounts(d: District, sex: SexFilter = 'all'): [number, number, number] {
+  if (sex !== 'all') return d.sexByAge[sex];
+  return [d.age.a16_20, d.age.a21_25, d.age.a26_30];
+}
+
+/** "young women", "young men" or "youth": the centre caption of a chart for that group. */
+export const sexNoun = (sex: SexFilter) => (sex === 'female' ? 'young women' : sex === 'male' ? 'young men' : 'youth');
+
 /** "Young women 21–25", "Youth (16–30)", … for titles and the hover card. */
 export function groupLabel(age: AgeFilter, sex: SexFilter): string {
   const who = sex === 'female' ? 'Young women' : sex === 'male' ? 'Young men' : 'Youth';

@@ -3,9 +3,11 @@ import type { Feature, Point } from 'geojson';
 import { LAYERS, sectorLabel, type SectorId } from '../config/sectors';
 import type { EconomySummary } from '../data/economy';
 import type { FoodBasketProps } from '../lib/api';
+import { siteHa, type DistrictHectares } from '../data/foodBasket';
+import { equalIntervals, spreadRamp } from '../data/youth';
 import { compact, fmt, pct } from '../lib/format';
 import { SECTOR_COLORS, type Mode } from '../theme';
-import { chartTheme, escapeHtml, tipRow, tipTitle } from './base';
+import { FONT, chartTheme, escapeHtml, tipRow, tipTitle } from './base';
 
 const sectorColor = (id: SectorId, mode: Mode) => SECTOR_COLORS[id][mode];
 const layerSector = new Map(LAYERS.map((l) => [l.key, l.sector]));
@@ -170,47 +172,129 @@ export function coverageOption(coverage: EconomySummary['coverage'], selectedNam
   };
 }
 
-/** Food basket sites per district, with total hectares in the tooltip (spec §7a). */
-export function foodBasketByDistrictOption(
-  sites: Feature<Point, FoodBasketProps>[],
-  names: Map<string, string>,
-  selected: string | null,
-  mode: Mode,
-): EChartsCoreOption {
+/** Hectares with one decimal under 10 ha, whole numbers above: "4.5 ha", "1,250 ha". */
+export const fmtHa = (ha: number) => `${ha > 0 && ha < 10 ? ha.toFixed(1) : fmt(ha)} ha`;
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/**
+ * Sequential greens for hectares, least first; light mode darkens with more, dark mode brightens. The lightest
+ * step still stands out from the treemap's grey province frame.
+ */
+const HA_RAMP = {
+  light: ['#bbf7d0', '#86efac', '#4ade80', '#15803d', '#14532d'],
+  dark: ['#14532d', '#166534', '#15803d', '#22c55e', '#86efac'],
+} as const;
+/** Per mode, the steps that need the contrasting text colour (white on dark greens, near-black on bright ones). */
+const HA_STRONG = {
+  light: new Set<string>(['#15803d', '#14532d']),
+  dark: new Set<string>(['#22c55e', '#86efac']),
+} as const;
+
+/** Up to five equal-interval hectare classes over the positive values, each with its colour and text colour. */
+function haClasses(values: number[], mode: Mode) {
+  const edges = equalIntervals(values.filter((v) => v > 0), 5);
+  const ramp = spreadRamp(HA_RAMP[mode], edges.length - 1);
   const t = chartTheme(mode);
-  const color = sectorColor('agriculture', mode);
-  const by = new Map<string, { n: number; ha: number }>();
-  for (const s of sites) {
-    const id = s.properties.district_id;
-    if (!id) continue;
-    const e = by.get(id) ?? { n: 0, ha: 0 };
-    e.n += 1;
-    e.ha += Number(s.properties.area_ha) || 0;
-    by.set(id, e);
-  }
-  const rows = [...by].sort((a, b) => b[1].n - a[1].n);
+  const classes = ramp.map((color, i) => ({
+    min: edges[i],
+    max: edges[i + 1],
+    color,
+    text: HA_STRONG[mode].has(color) ? (mode === 'dark' ? '#052e16' : '#ffffff') : t.c.ink,
+  }));
+  /** The class of a positive value (values past the top edge go in the top class). */
+  const classOf = (v: number) => classes.find((c) => v <= c.max) ?? classes[classes.length - 1];
+  return { classes, classOf };
+}
+
+/**
+ * Food basket hectares per district as a treemap: provinces hold their districts, each box sized by its
+ * hectares and shaded by them too. Districts with no area recorded cannot have a box; the page lists them.
+ * A click on a district reports its name.
+ */
+export function foodBasketTreemapOption(rows: DistrictHectares[], selected: string | null, mode: Mode): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const { classOf } = haClasses(rows.map((r) => r.ha), mode);
+  const frame = mode === 'dark' ? '#1f2937' : '#e2e8f0';
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const provinces = new Map<string, DistrictHectares[]>();
+  for (const r of rows) if (r.ha > 0) provinces.set(r.province, [...(provinces.get(r.province) ?? []), r]);
+  const total = (ds: DistrictHectares[]) => ds.reduce((a, d) => a + d.ha, 0);
+  const data = [...provinces]
+    .sort((a, b) => total(b[1]) - total(a[1]))
+    // No value of its own: the treemap sums the districts, so the province box holds them exactly.
+    .map(([name, ds]) => ({
+      name,
+      itemStyle: { color: frame, borderColor: frame },
+      children: ds.map((d) => {
+        const c = classOf(d.ha);
+        const picked = d.id === selected;
+        return {
+          name: d.name,
+          id: d.id,
+          value: round1(d.ha),
+          itemStyle: {
+            color: c.color,
+            opacity: selected === null || picked ? 1 : 0.45,
+            ...(picked ? { borderColor: t.c.ink, borderWidth: 2 } : {}),
+          },
+          label: { color: c.text },
+        };
+      }),
+    }));
   return {
     animationDuration: 300,
-    grid: { left: 4, right: 48, top: 4, bottom: 4, containLabel: true },
     tooltip: {
       ...t.tooltip,
-      trigger: 'axis',
-      axisPointer: t.axisPointer,
-      formatter: (ps: { dataIndex: number }[]) => {
-        const [id, v] = rows[ps[0].dataIndex];
-        return tipTitle(names.get(id) ?? id) + tipRow(color, 'Food basket sites', fmt(v.n)) + tipRow(color, 'Hectares', fmt(v.ha)) +
-          `<div style="color:${t.c.muted};margin-top:4px">Click to filter</div>`;
+      trigger: 'item',
+      formatter: (p: { name: string; value: number; data?: { id?: string } }) => {
+        const d = p.data?.id ? byId.get(p.data.id) : undefined;
+        if (!d) {
+          const ds = provinces.get(p.name) ?? [];
+          return tipTitle(p.name) + tipRow(t.c.muted, 'Food basket area', fmtHa(p.value)) + tipRow(t.c.muted, 'Districts', fmt(ds.length));
+        }
+        const unmeasured = d.sites - d.measured;
+        return tipTitle(d.name) + tipRow(classOf(d.ha).color, 'Food basket area', fmtHa(d.ha)) + tipRow(t.c.muted, 'Sites', fmt(d.sites)) +
+          (d.measured ? tipRow(t.c.muted, 'Average site', fmtHa(d.ha / d.measured)) : '') +
+          `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(d.province)}${unmeasured ? ` · ${fmt(unmeasured)} sites with no area recorded` : ''} · click to filter</div>`;
       },
     },
-    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => compact(v) } },
-    yAxis: { type: 'category', inverse: true, data: rows.map(([id]) => names.get(id) ?? id), ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
     series: [{
-      type: 'bar',
-      barMaxWidth: 12,
+      type: 'treemap',
+      left: 0,
+      right: 0,
+      top: 0,
+      bottom: 0,
+      roam: false,
+      nodeClick: false,
+      breadcrumb: { show: false },
       cursor: 'pointer',
-      data: rows.map(([id, v]) => ({ value: v.n, hectares: v.ha, itemStyle: { opacity: selected === null || id === selected ? 1 : 0.4 } })),
-      itemStyle: { color, borderRadius: [0, 4, 4, 0] },
-      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => compact(p.value) },
+      data,
+      label: {
+        show: true,
+        overflow: 'truncate',
+        fontFamily: FONT,
+        formatter: (p: { name: string; value: number }) => `{n|${p.name}}\n{v|${compact(p.value)} ha}`,
+        rich: { n: { fontSize: 12, fontWeight: 600, lineHeight: 16 }, v: { fontSize: 11, lineHeight: 15 } },
+      },
+      levels: [
+        { itemStyle: { borderWidth: 0, gapWidth: 4 } },
+        {
+          itemStyle: { borderWidth: 3, gapWidth: 2 },
+          // Its own plain formatter: the district labels' rich-text markup would otherwise show as text here.
+          upperLabel: {
+            show: true,
+            height: 22,
+            color: t.c.ink,
+            fontFamily: FONT,
+            fontSize: 11,
+            fontWeight: 600,
+            overflow: 'truncate',
+            formatter: (p: { name: string; value: number }) => `${p.name}  ·  ${compact(p.value)} ha`,
+          },
+        },
+        { itemStyle: { borderWidth: 0, gapWidth: 2, borderRadius: 3 } },
+      ],
     }],
   };
 }
@@ -257,5 +341,78 @@ export function cropsOption(sites: Feature<Point, FoodBasketProps>[], selected: 
       itemStyle: { color: SEASON_COLORS[mode][i], borderRadius: i === 2 ? [0, 4, 4, 0] : 0 },
       data: top.map(([, c]) => c[i]),
     })),
+  };
+}
+
+/**
+ * Top 8 crops by the hectares of the food basket sites growing them, as a crop × season heatmap: each cell
+ * shaded and labelled with its hectares. The survey gives one area per site, not per crop, so a site growing
+ * several crops counts its whole area under each (the tooltip says so).
+ */
+export function cropHectaresOption(sites: Feature<Point, FoodBasketProps>[], mode: Mode): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const seasons = ['crops_a', 'crops_b', 'crops_c'] as const;
+  const by = new Map<string, { ha: [number, number, number]; n: [number, number, number] }>();
+  for (const s of sites) {
+    const ha = siteHa(s);
+    seasons.forEach((k, i) => {
+      for (const crop of new Set(s.properties[k] ?? [])) {
+        const e = by.get(crop) ?? { ha: [0, 0, 0], n: [0, 0, 0] };
+        e.ha[i] += ha;
+        e.n[i] += 1;
+        by.set(crop, e);
+      }
+    });
+  }
+  const sum = (v: [number, number, number]) => v[0] + v[1] + v[2];
+  const top = [...by].filter(([, e]) => sum(e.ha) > 0).sort((a, b) => sum(b[1].ha) - sum(a[1].ha) || a[0].localeCompare(b[0])).slice(0, 8);
+  const labels = ['Season A', 'Season B', 'Season C'];
+  const { classes, classOf } = haClasses(top.flatMap(([, e]) => e.ha), mode);
+  const none = mode === 'dark' ? '#1f2937' : '#f1f5f9';
+  const data = top.flatMap(([crop, e], y) => e.ha.map((ha, x) => ({
+    name: `${crop}|${x}`,
+    value: [x, y, round1(ha)] as [number, number, number],
+    label: { color: ha > 0 ? classOf(ha).text : t.c.muted },
+  })));
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 8, top: 4, bottom: 40, containLabel: true },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'item',
+      formatter: (p: { name: string }) => {
+        const [crop, x] = p.name.split('|');
+        const e = by.get(crop);
+        const i = Number(x);
+        if (!e) return '';
+        return tipTitle(`${crop} · ${labels[i]}`) + tipRow(e.ha[i] > 0 ? classOf(e.ha[i]).color : none, 'Area of sites growing it', fmtHa(e.ha[i])) +
+          tipRow(t.c.muted, 'Sites', fmt(e.n[i])) + tipRow(t.c.muted, 'All seasons', fmtHa(sum(e.ha))) +
+          `<div style="color:${t.c.muted};margin-top:4px;max-width:230px;white-space:normal">A site growing several crops counts its whole area under each.</div>`;
+      },
+    },
+    xAxis: { type: 'category', data: labels, position: 'top', ...t.axis, axisLine: { show: false }, splitLine: { show: false }, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2, fontWeight: 600 } },
+    yAxis: { type: 'category', inverse: true, data: top.map(([c]) => c), ...t.axis, axisLine: { show: false }, splitLine: { show: false }, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2, interval: 0 } },
+    visualMap: {
+      type: 'piecewise',
+      dimension: 2,
+      orient: 'horizontal',
+      left: 'center',
+      bottom: 0,
+      itemWidth: 12,
+      itemHeight: 12,
+      itemGap: 8,
+      textStyle: { color: t.c.ink2, fontSize: 11 },
+      pieces: [
+        { lte: 0, label: 'None', color: none },
+        ...classes.map((c, i) => ({ gt: i === 0 ? 0 : c.min, lte: c.max, color: c.color, label: `${compact(c.min)}–${compact(c.max)} ha` })),
+      ],
+    },
+    series: [{
+      type: 'heatmap',
+      data,
+      label: { show: true, fontFamily: FONT, fontSize: 11, fontWeight: 600, formatter: (p: { value: [number, number, number] }) => (p.value[2] > 0 ? compact(p.value[2]) : '–') },
+      itemStyle: { borderColor: t.c.card, borderWidth: 3, borderRadius: 6 },
+      emphasis: { itemStyle: { borderColor: t.c.ink, borderWidth: 1 } },
+    }],
   };
 }

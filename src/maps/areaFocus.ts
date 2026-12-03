@@ -21,23 +21,5 @@ export function basketPointWhere(area: Area | null): string {
   return `village_id LIKE '${area.code}%'`;
 }
 
-/**
- * The outer edge of a set of village outlines: an edge shared by two neighbouring villages appears twice
- * and is dropped, so what is left is the area's boundary (and any hole in it).
- */
-export function outerEdges(rings: number[][][]): number[][][] {
-  const key = (p: number[]) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`;
-  const seen = new Map<string, { path: number[][]; n: number }>();
-  for (const ring of rings) {
-    for (let i = 0; i + 1 < ring.length; i++) {
-      const a = key(ring[i]);
-      const b = key(ring[i + 1]);
-      if (a === b) continue;
-      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
-      const e = seen.get(k);
-      if (e) e.n += 1;
-      else seen.set(k, { path: [ring[i], ring[i + 1]], n: 1 });
-    }
-  }
-  return [...seen.values()].filter((e) => e.n === 1).map((e) => e.path);
-}
+/** The outer edge of a set of village outlines (kept with the other geometry helpers, re-exported for the map). */
+export { outerEdges } from '../lib/pointInPolygon';

@@ -214,20 +214,17 @@ export async function fetchAreaRings(code: string): Promise<number[][][]> {
 }
 
 /**
- * An administrative sector, found by its district code and name: its 4-digit code and the middle of its
- * extent (WGS84). Null when no village carries that sector name in the district.
+ * An administrative sector's 4-digit code, found by its district code and name. Null when no village carries
+ * that sector name in the district.
  */
-export async function fetchSectorCentre(districtId: string, sector: string): Promise<{ code: string; at: [number, number] } | null> {
+export async function fetchSectorCode(districtId: string, sector: string): Promise<string | null> {
   if (!/^\d{2}$/.test(districtId) || !/^[\p{L} '-]+$/u.test(sector.trim())) return null;
   const where = `village_id LIKE '${districtId}%' AND UPPER(sector) = '${sector.trim().toUpperCase().replace(/'/g, "''")}'`;
-  const [first, ext] = await Promise.all([
-    arcgisJson<{ features?: { attributes: Record<string, unknown> }[] }>(`${VILLAGES}/query`, { where, outFields: 'village_id', returnGeometry: 'false', resultRecordCount: '1' }),
-    arcgisJson<{ extent?: { xmin: number; ymin: number; xmax: number; ymax: number } }>(`${VILLAGES}/query`, { where, returnExtentOnly: 'true', outSR: '4326' }),
-  ]);
+  const first = await arcgisJson<{ features?: { attributes: Record<string, unknown> }[] }>(
+    `${VILLAGES}/query`, { where, outFields: 'village_id', returnGeometry: 'false', resultRecordCount: '1' },
+  );
   const code = String(first.features?.[0]?.attributes.village_id ?? '').slice(0, 4);
-  const e = ext.extent;
-  if (!/^\d{4}$/.test(code) || !e || !Number.isFinite(e.xmin)) return null;
-  return { code, at: [(e.xmin + e.xmax) / 2, (e.ymin + e.ymax) / 2] };
+  return /^\d{4}$/.test(code) ? code : null;
 }
 
 /** Object id and position (WGS84, from the geometry) of every point record matching `where`, following paging. */

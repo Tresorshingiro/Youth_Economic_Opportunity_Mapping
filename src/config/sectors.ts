@@ -96,7 +96,7 @@ export const EXTRA_SERVICES = {
   /** Private clinics (layer 2) and district hospitals (layer 5); the proxy opens no other layer of this service. */
   healthDetect: '/api/portal/srv/rest/services/Detect_Mining/FeatureServer',
   foodBasket: `${HOSTED}/FoodBasketSitesJoined/FeatureServer`,
-  /** Youth agriculture flagship sites: table 27, no coordinates (placed by sector or district). */
+  /** Youth agriculture flagship sites: table 29, no coordinates (shown as the sector or district each names). */
   flagships: `${HOSTED}/agriculture_flagship_project/FeatureServer`,
   /** Coffee washing stations (MINICOM / OCIR surveys); positions in the geometry only, some rows without a district. */
   coffee: `${HOSTED}/Coffee_Washing_Stations/FeatureServer`,
@@ -187,19 +187,14 @@ export const LAYERS: LayerDef[] = [
       ...WHERE,
       { field: 'cell', label: 'Cell' },
     ] },
-  // Youth agriculture flagship sites: a table without coordinates, mapped at the centre of each site's sector or district.
-  { key: 'flagships', sector: 'agriculture', title: 'Youth agri flagship sites', source: { kind: 'flagship' }, nameField: 'site_name',
+  // Youth agriculture flagship sites: a table without coordinates, shown as the sector (or district) each site names.
+  // One feature per place; the popup lists the sites in it.
+  { key: 'flagships', sector: 'agriculture', title: 'Youth agri flagship sites', source: { kind: 'flagship' }, nameField: 'title',
     popupFields: [
-      { field: 'project', label: 'Project' },
-      { field: 'site_type', label: 'Site type' },
-      { field: 'activity', label: 'Commodity / activity' },
-      { field: 'capacity', label: 'Capacity' },
-      { field: 'area_ha', label: 'Area (ha)' },
-      { field: 'implementer', label: 'Implementer / youth group' },
+      { field: 'place', label: 'Where' },
+      { field: 'precision', label: 'Location' },
+      { field: 'count', label: 'Flagship sites' },
       { field: 'youth_jobs', label: 'Youth members / jobs' },
-      { field: 'status', label: 'Status' },
-      { field: 'location', label: 'Location' },
-      { field: 'notes', label: 'Notes' },
     ] },
 
   // Health

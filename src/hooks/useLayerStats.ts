@@ -5,16 +5,17 @@ import {
   AuthExpiredError,
   countByDistrict,
   countByDistrictName,
+  fetchAreaRings,
   fetchDistrictShapes,
   fetchFoodBasketRows,
   fetchPointGeometries,
-  fetchSectorCentre,
+  fetchSectorCode,
   queryAll,
   type FoodBasket,
 } from '../lib/api';
 import { districtOfPoint, type DistrictShape } from '../lib/pointInPolygon';
 import { buildFoodBasket } from '../data/foodBasket';
-import { FLAGSHIP_FIELDS, districtCentre, flagshipsByDistrict, parseFlagships, placeFlagships, sectorLookupKey, sectorLookups, type FlagshipSet } from '../data/flagships';
+import { FLAGSHIP_FIELDS, FLAGSHIP_TABLE, flagshipsByDistrict, parseFlagships, placeFlagships, sectorLookupKey, sectorLookups, type FlagshipSet } from '../data/flagships';
 
 /** Layer key -> district id -> object ids, for layers placed by location. */
 export type PointIds = Map<string, Map<string, number[]>>;
@@ -45,28 +46,29 @@ async function loadFoodBasket(): Promise<FoodBasket> {
 }
 
 /**
- * Flagship sites: 29 table rows without coordinates. Each is matched to its district (and sector, when named)
- * and placed at that area's centre.
+ * Flagship sites: table rows without coordinates. Each is matched to its district (and sector, when named) and
+ * shown as that area: a sector from its village outlines, a district from its outline.
  */
 async function loadFlagships(): Promise<FlagshipSet> {
   const [rows, districts] = await Promise.all([
-    queryAll(`${EXTRA_SERVICES.flagships}/27`, '1=1', FLAGSHIP_FIELDS),
+    queryAll(`${EXTRA_SERVICES.flagships}/${FLAGSHIP_TABLE}`, '1=1', FLAGSHIP_FIELDS),
     shapes(),
   ]);
   const sites = parseFlagships(rows, new Map(districts.map((d) => [d.id, d.name ?? ''])));
   const found = await Promise.all(sectorLookups(sites).map(async (l) => {
-    const hit = await fetchSectorCentre(l.districtId, l.sector).catch((e) => {
+    try {
+      const code = await fetchSectorCode(l.districtId, l.sector);
+      if (!code) return null;
+      const rings = await fetchAreaRings(code);
+      return rings.length ? ([sectorLookupKey(l.districtId, l.sector), { code, rings }] as const) : null;
+    } catch (e) {
+      // A sector that cannot be found or drawn falls back to its district.
       if (e instanceof AuthExpiredError) throw e;
       return null;
-    });
-    return hit ? ([sectorLookupKey(l.districtId, l.sector), hit] as const) : null;
+    }
   }));
   const sectors = new Map(found.filter((x) => x !== null));
-  const centres = new Map(districts.flatMap((d) => {
-    const c = districtCentre(d.rings);
-    return c ? [[d.id, c] as [string, [number, number]]] : [];
-  }));
-  return placeFlagships(sites, sectors, centres);
+  return placeFlagships(sites, sectors, new Map(districts.map((d) => [d.id, d.rings])));
 }
 
 const urlOf = (def: LayerDef) => layerPath(def);

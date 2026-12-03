@@ -7,6 +7,7 @@ import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
 import GeoJSONLayer from '@arcgis/core/layers/GeoJSONLayer';
 import SimpleRenderer from '@arcgis/core/renderers/SimpleRenderer';
 import ClassBreaksRenderer from '@arcgis/core/renderers/ClassBreaksRenderer';
+import UniqueValueRenderer from '@arcgis/core/renderers/UniqueValueRenderer';
 import SimpleMarkerSymbol from '@arcgis/core/symbols/SimpleMarkerSymbol';
 import CIMSymbol from '@arcgis/core/symbols/CIMSymbol';
 import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
@@ -189,6 +190,60 @@ function layerRenderer(def: LayerDef, mode: Mode) {
   return def.shape === 'polygon' ? areaRenderer(def.sector, mode) : pointRenderer(def.sector, mode, def.source.kind === 'flagship');
 }
 
+const FLAGSHIP_DEF = LAYERS.find((l) => l.source.kind === 'flagship')!;
+
+/**
+ * A flagship place: a sector the table names is filled solid; a district (no sector given) is hatched, which
+ * reads as "somewhere in here". Their outlines come from a separate edge layer, so a sector's inner village
+ * borders do not show.
+ */
+function flagshipFillRenderer(mode: Mode) {
+  const [r, g, b] = hexRgb(SECTOR_COLORS.agriculture[mode]);
+  const none = { color: [0, 0, 0, 0], width: 0 };
+  return new UniqueValueRenderer({
+    field: 'level',
+    defaultSymbol: new SimpleFillSymbol({ color: [r, g, b, 0.2], outline: none }),
+    uniqueValueInfos: [
+      { value: 'sector', label: 'Sector named', symbol: new SimpleFillSymbol({ color: [r, g, b, 0.34], outline: none }) },
+      { value: 'district', label: 'District only', symbol: new SimpleFillSymbol({ style: 'forward-diagonal', color: [r, g, b, 0.8], outline: none }) },
+    ],
+  });
+}
+
+/** A sector's edge solid, a district's dashed (the site is somewhere inside, not along it). */
+function flagshipEdgeRenderer(mode: Mode) {
+  const color = [...hexRgb(SECTOR_COLORS.agriculture[mode]), 1];
+  return new UniqueValueRenderer({
+    field: 'level',
+    defaultSymbol: new SimpleLineSymbol({ color, width: 2 }),
+    uniqueValueInfos: [
+      { value: 'sector', label: 'Sector named', symbol: new SimpleLineSymbol({ color, width: 2.25 }) },
+      { value: 'district', label: 'District only', symbol: new SimpleLineSymbol({ color, width: 1.75, style: 'dash' }) },
+    ],
+  });
+}
+
+/** The place, how exact it is, and every flagship site in it. */
+function flagshipPopup(): PopupTemplate {
+  const spec = popupSpec(FLAGSHIP_DEF);
+  return new PopupTemplate({
+    title: spec.title,
+    outFields: ['*'],
+    content: [
+      { type: 'fields', fieldInfos: spec.fieldInfos },
+      { type: 'text', text: '{sites_html}' },
+    ],
+  });
+}
+
+/** The number of sites on the star itself, when a place holds more than one. */
+const flagshipCountLabel = [{
+  labelExpressionInfo: { expression: 'IIf($feature.count > 1, Text($feature.count), "")' },
+  labelPlacement: 'center-center' as const,
+  deconflictionStrategy: 'none' as const,
+  symbol: { type: 'text' as const, color: '#ffffff', haloColor: [0, 0, 0, 0.35], haloSize: 0.75, font: { family: 'Noto Sans', size: 8.5, weight: 'bold' as const } },
+}];
+
 /** Areas and flagship stars are never grouped. */
 const clusterable = (def: LayerDef) => def.shape !== 'polygon' && def.source.kind !== 'flagship';
 
@@ -253,6 +308,8 @@ export default function EconomyMap({
   const districtsRef = useRef<FeatureLayer | null>(null);
   const maskRef = useRef<GraphicsLayer | null>(null);
   const basketOutlineRef = useRef<FeatureLayer | null>(null);
+  /** The flagship places' fill and edge layers (their stars are in pointLayers). */
+  const flagshipAreas = useRef<GeoJSONLayer[]>([]);
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
   const areaRef = useRef(area);
@@ -324,17 +381,20 @@ export default function EconomyMap({
     mv.ui.add(panelHost, 'top-left');
 
     const pointHit = async (e: { x: number; y: number }) => {
-      const res = await mv.hitTest(e, { include: [...pointLayers.current.values()] });
+      // Sites first; a flagship place's area counts too (hovering anywhere in it names it).
+      const res = await mv.hitTest(e, { include: [...pointLayers.current.values(), ...flagshipAreas.current.slice(0, 1)] });
       const g = res.results.find((r) => r.type === 'graphic');
       return g && 'graphic' in g ? g.graphic : null;
     };
-    const defOf = (layer: unknown) => LAYERS.find((l) => pointLayers.current.get(l.key) === layer);
+    const defOf = (layer: unknown) =>
+      LAYERS.find((l) => pointLayers.current.get(l.key) === layer) ?? (flagshipAreas.current.includes(layer as GeoJSONLayer) ? FLAGSHIP_DEF : undefined);
 
     // A cluster zooms in; a site opens its popup; empty district area selects the district.
     const click = mv.on('click', async (e) => {
       const hit = await mv.hitTest(e);
       const graphics = hit.results.filter((r) => r.type === 'graphic');
-      const point = graphics.find((r) => 'graphic' in r && r.graphic.layer !== districts && r.graphic.layer !== mask.layer && r.graphic.layer !== focus && r.graphic.layer !== basketOutlineRef.current);
+      const point = graphics.find((r) => 'graphic' in r && r.graphic.layer !== districts && r.graphic.layer !== mask.layer && r.graphic.layer !== focus &&
+        r.graphic.layer !== basketOutlineRef.current && r.graphic.layer !== flagshipAreas.current[1]);
       if (point && 'graphic' in point) {
         if (point.graphic.isAggregate) {
           e.stopPropagation();
@@ -394,6 +454,7 @@ export default function EconomyMap({
       districtsRef.current = null;
       maskRef.current = null;
       basketOutlineRef.current = null;
+      flagshipAreas.current = [];
       focusRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -440,26 +501,43 @@ export default function EconomyMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [foodBasket]);
 
-  // Flagship sites (a few dozen, placed at their sector's or district's centre): stars on top of everything,
-  // never clustered, so each one stays visible from the national view.
+  // Flagship sites have no coordinates: each place that holds any (the sector it names, or its district) is drawn
+  // as an area with its outer edge, under one star per place carrying the number of sites. Stars sit on top of
+  // everything and are never clustered, so each place stays visible from the national view.
   useEffect(() => {
     const mv = viewRef.current;
     if (!mv || !flagships || pointLayers.current.has('flagships')) return;
-    const def = LAYERS.find((l) => l.source.kind === 'flagship')!;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(flagships.geo)], { type: 'application/geo+json' }));
-    const layer = new GeoJSONLayer({
-      url,
+    const def = FLAGSHIP_DEF;
+    const where = layerWhere(def, areaRef.current, whereCtx);
+    const visible = layerShown(filter, def.key) && !densityRef.current;
+    const blob = (geo: unknown) => URL.createObjectURL(new Blob([JSON.stringify(geo)], { type: 'application/geo+json' }));
+    const urls = [blob(flagships.areas), blob(flagships.edges), blob(flagships.geo)];
+    const fill = new GeoJSONLayer({
+      url: urls[0], title: `${def.title} (areas)`, outFields: ['*'], popupTemplate: flagshipPopup(), renderer: flagshipFillRenderer(mode),
+      definitionExpression: where, visible, listMode: 'hide',
+    });
+    const edge = new GeoJSONLayer({
+      url: urls[1], title: `${def.title} (outlines)`, outFields: ['level'], popupEnabled: false, renderer: flagshipEdgeRenderer(mode),
+      definitionExpression: where, visible, listMode: 'hide',
+    });
+    const stars = new GeoJSONLayer({
+      url: urls[2],
       title: def.title,
       outFields: ['*'],
-      popupTemplate: popupFor(def),
+      popupTemplate: flagshipPopup(),
       renderer: pointRenderer(def.sector, mode, true),
-      labelingInfo: nameLabels(def),
-      definitionExpression: layerWhere(def, areaRef.current, whereCtx),
-      visible: layerShown(filter, def.key),
+      labelingInfo: [...flagshipCountLabel, ...nameLabels(def)],
+      definitionExpression: where,
+      visible,
     });
-    pointLayers.current.set(def.key, layer);
-    mv.map?.add(layer);
-    return () => URL.revokeObjectURL(url);
+    flagshipAreas.current = [fill, edge];
+    pointLayers.current.set(def.key, stars);
+    // The areas just above the mask, under every other layer's sites; the stars on top.
+    const maskAt = maskRef.current ? mv.map?.layers.indexOf(maskRef.current) ?? 0 : 0;
+    mv.map?.add(fill, maskAt + 1);
+    mv.map?.add(edge, maskAt + 2);
+    mv.map?.add(stars);
+    return () => urls.forEach((u) => URL.revokeObjectURL(u));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flagships]);
 
@@ -472,6 +550,7 @@ export default function EconomyMap({
       if (layer) layer.visible = sites && layerShown(filter, def.key);
     }
     if (basketOutlineRef.current) basketOutlineRef.current.visible = sites && layerShown(filter, 'food-basket');
+    for (const l of flagshipAreas.current) l.visible = sites && layerShown(filter, FLAGSHIP_DEF.key);
     setHover(null);
   }, [filter, foodBasket, flagships, !density]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -515,6 +594,8 @@ export default function EconomyMap({
       layer.definitionExpression = def.source.kind === 'foodBasket' ? basketPointWhere(area) : layerWhere(def, area, whereCtx);
     }
     if (basketOutlineRef.current) basketOutlineRef.current.definitionExpression = basketOutlineWhere(area);
+    // A flagship place shows while the picked area holds it (a district-only place is not shown inside one sector).
+    for (const l of flagshipAreas.current) l.definitionExpression = layerWhere(FLAGSHIP_DEF, area, whereCtx);
   }, [area, foodBasket, flagships, whereCtx]);
 
   // Theme and clustering: symbol colours and grouping (flagship stars are never grouped).
@@ -525,6 +606,9 @@ export default function EconomyMap({
       layer.renderer = layerRenderer(def, mode);
       layer.featureReduction = clusters(def.sector, mode, clustered && clusterable(def));
     }
+    const [fill, edge] = flagshipAreas.current;
+    if (fill) fill.renderer = flagshipFillRenderer(mode);
+    if (edge) edge.renderer = flagshipEdgeRenderer(mode);
   }, [mode, clustered, foodBasket, flagships]);
 
   // District outlines, or the density shading.

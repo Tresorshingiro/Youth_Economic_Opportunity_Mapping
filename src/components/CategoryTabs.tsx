@@ -33,7 +33,7 @@ export default function CategoryTabs({ tab, counts, failed, onTab }: Props) {
           const broken = LAYERS.filter((l) => l.sector === s.id && failed.includes(l.key));
           const count = counts[s.id];
           return (
-            <button key={s.id} type="button" role="tab" aria-selected={on} onClick={() => onTab(s.id)} title={`${s.label}: where its opportunities are, and are lacking, per district`}
+            <button key={s.id} type="button" role="tab" aria-selected={on} onClick={() => onTab(s.id)} title={`${s.label}: where its opportunities are mapped, per district`}
               className={`${base} ${on ? 'text-ink' : 'text-muted hover:text-ink'}`}>
               <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: color }} />
               {s.label}

@@ -21,7 +21,7 @@ Users sign in with their portal account. The Node server (`server/access.mjs`) e
 - `/rest/services/Hosted/Industrial_parks/FeatureServer/10/...`: industrial parks and SEZs (Industry & Manufacturing), 11 outlines joined to districts by name. Every app user's account needs this item shared with it.
 - `/rest/services/Hosted/markets/FeatureServer/0/...`: markets (Trade & Commerce), placed by location. Every app user's account needs this item shared with it.
 - `/rest/services/Hosted/Coffee_Washing_Stations/FeatureServer/0/...`: coffee washing stations (Agriculture), placed by location. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/agriculture_flagship_project/FeatureServer/27/...`: youth agriculture flagship sites (a table, no coordinates) on the Economic page, placed at their sector's or district's centre. Every app user's account needs this item shared with it.
+- `/rest/services/Hosted/agriculture_flagship_project/FeatureServer/29/...`: youth agriculture flagship sites (a table, no coordinates) on the Economic page, shown as the sector or district each site names. Every app user's account needs this item shared with it.
 
 Everything else returns 403.
 
@@ -86,15 +86,15 @@ Province and district totals come from the per-district counts already loaded; s
 
 Read live from `FoodBasketSitesJoined` (about 13,000 sites). The service stores each site's outline; the app makes a point per site from `x_long`/`y_lat` so sites cluster at national scale, and draws the outlines when zoomed in close. Only the fields in `FOOD_BASKET_FIELDS` (`src/lib/api.ts`) are requested: contact names, phone numbers and usernames never reach the browser. Rows marked `todelete = yes` are left out. The service's `district_id` is empty, so a site's district is the first two digits of its admin sector code, or, without one, the district its location falls in. Kinyarwanda crop names are translated to English.
 
-## Category tabs and gaps (Economic page)
+## Category tabs and rates (Economic page)
 
-The Economic page has an **Overview** tab and one tab per category with data. The open tab is kept in `?tab=` and the area in `?area=`, so a link such as `/economy?tab=agriculture&area=53` opens agriculture for one district. The gap figures are in `src/data/gaps.ts`:
+The Economic page has an **Overview** tab and one tab per category with data. The open tab is kept in `?tab=` and the area in `?area=`, so a link such as `/economy?tab=agriculture&area=53` opens agriculture for one district. The rate figures are in `src/data/gaps.ts`:
 
-- **Rate:** sites per 10,000 youth (16–30) in a district. The national rate is all sites divided by all youth.
-- **Comparison with Rwanda:** a district's rate divided by the national rate. A district is "lacking" under 0.5×.
+- **Rate:** sites per 10,000 youth (16–30) in a district.
+- **No national benchmark:** districts are ranked against each other only. There is no "Rwanda's rate" and no "lacking" threshold, since mapping is too uneven to support one.
+- **Overview heatmap:** each category is shaded on its own scale, against the district with the highest rate in that category.
 - **Bralirwa selling points** are never counted.
 - **Below district level** no rate is shown, because youth is only known per district.
-- **"Most lacking districts"** on the Overview ignores categories mapped in fewer than 10 districts, since those gaps are gaps in the data.
 
 Category details come from one grouped count query each, run only when the tab opens:
 
@@ -117,7 +117,7 @@ npm run data:rwanda-outline
 - `Trade_centres.covered/paved/stands` have inconsistent values (`nO`, `?`, blanks).
 - Several layers cover only 1–4 districts (shopping centres, coffee shops, international organisations, garages). The "Data coverage" chart shows this so gaps aren't read as a lack of opportunity.
 - Education, qualification and employment indicators have no source layer yet.
-- `agriculture_flagship_project` (table 27) has empty `latitude`/`longitude` on all 29 rows. The app maps each site at the centre of its sector (8 sites) or district (15); 6 have no district (the six seed hubs, and `HYDRO-01` 'Kibondo', which is not a district) and are listed but not mapped. GPS points would put them where they really are.
+- `agriculture_flagship_project` (table 29; it was table 27 before the service was republished) has empty `latitude`/`longitude`, `cell` and `coordinate_source` on all 29 rows. The app shows each place that holds sites as an area: the 6 sectors named (Ndego, Mwiri, Murundi in Kayonza; Mahama in Kirehe; Ngarama in Gatsibo; Rwempasha in Nyagatare), drawn from their villages with a solid fill and edge, and the districts of the 16 sites that name only a district, hatched with a dashed edge. One star per place carries the number of sites; its popup lists them. 7 rows have no district (the six seed hubs, "location to confirm", and `HYDRO-01` "Kibondo (as written in deck)") and are listed but not mapped. A sector for the district-only sites, or GPS points, would place them more exactly with no code change.
 - `youth_district_population.female_neet_pop` / `male_neet_pop` are the district NEET rate applied to each sex's population, not survey rates by sex, so women and men always get the same rate. The app shows them as interim figures until the Labour Force Survey's district rates by sex are published.
 - Those two fields are small integers (at most 32,767): Gasabo's female count is cut off at 32,767 instead of about 35,037. The app works it out again from the rate; the fields should be Integer.
 - `FoodBasketSitesJoined.district_id` is empty for every row, and about a third of rows have no admin sector code either.

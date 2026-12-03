@@ -1,16 +1,21 @@
-import type { Feature, FeatureCollection, Point } from 'geojson';
+import type { Feature, FeatureCollection, MultiLineString, MultiPolygon, Point } from 'geojson';
 import type { Area } from './area';
-import { insideRings } from '../lib/pointInPolygon';
+import { insideRings, outerEdges } from '../lib/pointInPolygon';
 
 /**
- * Youth agriculture flagship sites (agriculture_flagship_project, a table). The table has no coordinates,
- * so a site is placed at the centre of its administrative sector, or of its district when no sector is given;
- * sites with neither are listed but not mapped. Its latitude/longitude, GPS date and source-slide fields are
- * empty or internal, and are not read.
+ * Youth agriculture flagship sites (agriculture_flagship_project, table 29). The table has no coordinates and no
+ * cells, so a site is shown as the area it names: its administrative sector, or its district when no sector is
+ * given. Sites with neither are listed but not mapped. Its latitude/longitude, GPS date and source-slide fields
+ * are empty or internal, and are not read.
  */
+export const FLAGSHIP_TABLE = 29;
+
 export interface Flagship {
   siteId: string;
+  /** Short project code (YEPA, MYPIG…). */
   project: string;
+  /** The project's full name, when the table gives it. */
+  projectName: string | null;
   siteName: string | null;
   siteType: string;
   activity: string | null;
@@ -31,7 +36,7 @@ export interface Flagship {
 export type Located = 'sector' | 'district' | 'none';
 
 export const FLAGSHIP_FIELDS = [
-  'objectid', 'site_id', 'project', 'district', 'sector', 'village___site_name', 'site_type', 'commodity___activity',
+  'objectid', 'site_id', 'project', 'f3', 'district', 'sector', 'village___site_name', 'site_type', 'commodity___activity',
   'capacity_at_site', 'capacity_unit', 'area__ha_', 'implementer___youth_group', 'youth_members___jobs_at_site', 'site_status', 'notes',
 ].join(',');
 
@@ -57,6 +62,8 @@ export function parseFlagships(rows: Record<string, unknown>[], districtNames: M
     return {
       siteId: text(r.site_id) ?? String(r.objectid ?? ''),
       project: text(r.project) ?? 'Unnamed project',
+      // "EMpowering" in the table: a stray second capital is a typo, not an acronym.
+      projectName: text(r.f3)?.replace(/\b([A-Z])([A-Z])([a-z]{2,})/g, (_, a: string, b: string, rest: string) => a + b.toLowerCase() + rest) ?? null,
       siteName: text(r.village___site_name),
       siteType: text(r.site_type) ?? 'Flagship site',
       activity: text(r.commodity___activity),
@@ -85,11 +92,10 @@ export function sectorLookups(sites: Flagship[]): { districtId: string; sector: 
 
 export const sectorLookupKey = (districtId: string, sector: string) => `${districtId}|${placeKey(sector)}`;
 
-/** A spot inside a district: the centre of its largest ring, or the middle of its bounding box when that falls outside. */
-export function districtCentre(rings: number[][][]): [number, number] | null {
-  if (!rings.length) return null;
-  const area = (r: number[][]) => Math.abs(r.reduce((a, p, i) => a + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
-  const ring = [...rings].sort((a, b) => area(b) - area(a))[0];
+const ringArea = (r: number[][]) => Math.abs(r.reduce((a, p, i) => a + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0)) / 2;
+
+/** The centroid of one ring, or null for a degenerate one. */
+function ringCentroid(ring: number[][]): [number, number] | null {
   let cx = 0;
   let cy = 0;
   let a2 = 0;
@@ -101,10 +107,17 @@ export function districtCentre(rings: number[][][]): [number, number] | null {
     cx += (x0 + x1) * c;
     cy += (y0 + y1) * c;
   }
+  return a2 === 0 ? null : [cx / (3 * a2), cy / (3 * a2)];
+}
+
+/** A spot inside a district: the centre of its largest ring, or the middle of its bounding box when that falls outside. */
+export function districtCentre(rings: number[][][]): [number, number] | null {
+  if (!rings.length) return null;
+  const ring = [...rings].sort((a, b) => ringArea(b) - ringArea(a))[0];
   const ys = ring.map((p) => p[1]);
   const midY = (Math.min(...ys) + Math.max(...ys)) / 2;
-  if (a2 !== 0) {
-    const p: [number, number] = [cx / (3 * a2), cy / (3 * a2)];
+  const p = ringCentroid(ring);
+  if (p) {
     if (insideRings(p[0], p[1], rings)) return p;
     // An odd shape (an L, a crescent): the middle of the widest stretch of a line across it.
     for (const y of [p[1], midY]) {
@@ -112,8 +125,33 @@ export function districtCentre(rings: number[][][]): [number, number] | null {
       if (hit && insideRings(hit[0], hit[1], rings)) return hit;
     }
   }
-  const xs = ring.map((p) => p[0]);
+  const xs = ring.map((q) => q[0]);
   return [(Math.min(...xs) + Math.max(...xs)) / 2, midY];
+}
+
+/**
+ * A spot inside an area made of many rings (a sector's villages): the middle of its extent when that lies inside,
+ * otherwise the centre of the ring nearest that middle. Always inside the area, near its middle.
+ */
+export function interiorPoint(rings: number[][][]): [number, number] | null {
+  if (!rings.length) return null;
+  const pts = rings.flat();
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const mid: [number, number] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+  if (insideRings(mid[0], mid[1], rings)) return mid;
+  let best: [number, number] | null = null;
+  let bestD = Infinity;
+  for (const ring of rings) {
+    const c = ringCentroid(ring);
+    if (!c || !insideRings(c[0], c[1], [ring])) continue;
+    const d = (c[0] - mid[0]) ** 2 + (c[1] - mid[1]) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = c;
+    }
+  }
+  return best ?? districtCentre(rings);
 }
 
 /** Where the horizontal line at `y` crosses the ring, the middle of its longest inside stretch. */
@@ -136,91 +174,125 @@ function widestCrossing(ring: number[][], y: number): [number, number] | null {
   return best;
 }
 
-/** Properties of a mapped site, as its popup and the area filter read them. */
-export interface FlagshipProps {
-  site_name: string;
-  project: string;
-  site_type: string;
-  activity: string;
-  capacity: string;
-  area_ha: number | null;
-  implementer: string;
+/**
+ * One mapped place (a sector, or a district for sites that name no sector), as its area, outline and star carry it.
+ * The admin codes let the area filter run on it like on any other layer.
+ */
+export interface FlagshipAreaProps {
+  /** "3 flagship sites · Ndego sector, Kayonza": the popup title and the name shown on hover. */
+  title: string;
+  /** "Ndego sector, Kayonza" or "Gisagara district". */
+  place: string;
+  level: 'sector' | 'district';
+  /** How exact the place is, in words, for the popup. */
+  precision: string;
+  count: number;
+  /** Youth members / jobs recorded across its sites. */
   youth_jobs: number | null;
-  status: string;
-  location: string;
-  notes: string;
+  /** The sites, as a short HTML list for the popup (every value escaped). */
+  sites_html: string;
   district_id: string;
   sector_id: string;
-  /** Never known (sites are placed by sector at most): a cell or village filter shows none. */
+  /** Never known (the table names no cells or villages): a cell or village filter shows none. */
   cell_id: string;
   village_id: string;
 }
 
 export interface FlagshipSet {
   sites: Flagship[];
-  geo: FeatureCollection<Point, FlagshipProps>;
+  /** A star per mapped place, inside it. */
+  geo: FeatureCollection<Point, FlagshipAreaProps>;
+  /** The places themselves: a sector's villages, or a district's outline. */
+  areas: FeatureCollection<MultiPolygon, FlagshipAreaProps>;
+  /** Their outer edges (a sector's inner village borders left out). */
+  edges: FeatureCollection<MultiLineString, FlagshipAreaProps>;
 }
 
-/** Spread of sites that share a spot, in degrees (about 1.5 km), so each marker can be clicked. */
-const SPREAD = 0.014;
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** One line per site: name, project, what it does, status and youth involved. */
+function sitesHtml(sites: Flagship[]): string {
+  const items = sites.map((s) => {
+    const detail = [s.activity ?? s.siteType, s.capacity, s.areaHa !== null ? `${s.areaHa.toLocaleString('en-US')} ha` : null].filter(Boolean).join(' · ');
+    const meta = [s.status ?? 'Status not recorded', s.youthJobs !== null ? `${s.youthJobs.toLocaleString('en-US')} youth members / jobs` : null].filter(Boolean).join(' · ');
+    return `<li style="margin:0 0 6px"><b>${esc(s.siteName ?? s.siteType)}</b><br/>` +
+      `<span>${esc(s.projectName ? `${s.project}: ${s.projectName}` : s.project)}</span><br/>` +
+      (detail ? `<span>${esc(detail)}</span><br/>` : '') +
+      `<span style="opacity:0.75">${esc(meta)}</span></li>`;
+  });
+  return `<ul style="margin:4px 0 0;padding-left:16px">${items.join('')}</ul>`;
+}
 
 /**
- * Sites with their sector codes filled in, and a point for each one that can be placed. Sites sharing a spot
- * are set in a small circle around it.
+ * Sites with their sector codes filled in, and each place that holds any: its area (the sector's village outlines,
+ * or the district's outline), its outer edge, and one star inside it.
  */
 export function placeFlagships(
   sites: Flagship[],
-  sectors: Map<string, { code: string; at: [number, number] }>,
-  districts: Map<string, [number, number]>,
+  /** Sector lookup key -> its code and village outlines. */
+  sectors: Map<string, { code: string; rings: number[][][] }>,
+  /** District id -> its outline. */
+  districts: Map<string, number[][][]>,
 ): FlagshipSet {
   const placed = sites.map((s) => {
     const sec = s.districtId && s.sector ? sectors.get(sectorLookupKey(s.districtId, s.sector)) : undefined;
-    const site: Flagship = { ...s, sectorId: sec?.code ?? null };
-    const at = sec?.at ?? (s.districtId ? districts.get(s.districtId) : undefined) ?? null;
-    return { site, at };
+    return { ...s, sectorId: sec?.code ?? null };
   });
-  const groups = new Map<string, number[]>();
-  placed.forEach((p, i) => {
-    if (!p.at) return;
-    const k = p.at.map((v) => v.toFixed(5)).join(',');
-    groups.set(k, [...(groups.get(k) ?? []), i]);
-  });
-  const features: Feature<Point, FlagshipProps>[] = [];
-  for (const members of groups.values()) {
-    members.forEach((i, j) => {
-      const { site, at } = placed[i];
-      const angle = (2 * Math.PI * j) / members.length;
-      const r = members.length > 1 ? SPREAD : 0;
-      const where = site.sectorId ? `${site.sector} sector, ${site.district}` : `${site.district} district`;
-      features.push({
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: [at![0] + r * Math.cos(angle), at![1] + r * Math.sin(angle)] },
-        properties: {
-          site_name: site.siteName ?? `${site.project} · ${site.siteType}`,
-          project: site.project,
-          site_type: site.siteType,
-          activity: site.activity ?? '',
-          capacity: site.capacity ?? '',
-          area_ha: site.areaHa,
-          implementer: site.implementer ?? '',
-          youth_jobs: site.youthJobs,
-          status: site.status ?? 'Not recorded',
-          location: `Approximate: centre of ${where}`,
-          notes: site.notes ?? '',
-          district_id: site.districtId ?? '',
-          sector_id: site.sectorId ?? '',
-          cell_id: '',
-          village_id: '',
-        },
-      });
-    });
+
+  // One place per sector code, or per district for the sites that name no (known) sector.
+  const places = new Map<string, { level: 'sector' | 'district'; rings: number[][][]; members: Flagship[] }>();
+  for (const s of placed) {
+    const level = s.sectorId ? 'sector' : s.districtId ? 'district' : null;
+    if (!level) continue;
+    const key = level === 'sector' ? `s${s.sectorId}` : `d${s.districtId}`;
+    const rings = level === 'sector' ? sectors.get(sectorLookupKey(s.districtId!, s.sector!))!.rings : districts.get(s.districtId!) ?? [];
+    if (!rings.length) continue;
+    const p = places.get(key) ?? { level, rings, members: [] };
+    p.members.push(s);
+    places.set(key, p);
   }
-  return { sites: placed.map((p) => p.site), geo: { type: 'FeatureCollection', features } };
+
+  const geo: Feature<Point, FlagshipAreaProps>[] = [];
+  const areas: Feature<MultiPolygon, FlagshipAreaProps>[] = [];
+  const edges: Feature<MultiLineString, FlagshipAreaProps>[] = [];
+  for (const { level, rings, members } of places.values()) {
+    const first = members[0];
+    const place = level === 'sector' ? `${first.sector} sector, ${first.district}` : `${first.district} district`;
+    const jobs = members.filter((m) => m.youthJobs !== null);
+    const props: FlagshipAreaProps = {
+      title: `${members.length} flagship site${members.length === 1 ? '' : 's'} · ${place}`,
+      place,
+      level,
+      precision: level === 'sector'
+        ? 'Somewhere in this sector (the table gives no cell or GPS point)'
+        : 'Somewhere in this district (the table gives no sector or GPS point)',
+      count: members.length,
+      youth_jobs: jobs.length ? jobs.reduce((a, m) => a + m.youthJobs!, 0) : null,
+      sites_html: sitesHtml(members),
+      district_id: first.districtId ?? '',
+      sector_id: level === 'sector' ? first.sectorId! : '',
+      cell_id: '',
+      village_id: '',
+    };
+    const at = interiorPoint(rings);
+    if (at) geo.push({ type: 'Feature', geometry: { type: 'Point', coordinates: at }, properties: props });
+    areas.push({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: rings.map((r) => [r]) }, properties: props });
+    edges.push({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: outerEdges(rings) }, properties: props });
+  }
+  return {
+    sites: placed,
+    geo: { type: 'FeatureCollection', features: geo },
+    areas: { type: 'FeatureCollection', features: areas },
+    edges: { type: 'FeatureCollection', features: edges },
+  };
 }
 
-/** Sites inside an area: by district for a province or district, by sector code for a sector; none deeper. */
+/**
+ * Mapped sites inside an area: by district for a province or district, by sector code for a sector; none deeper.
+ * With no area, every mapped site (the ones with no place yet are listed apart, never counted twice).
+ */
 export function flagshipsInArea(sites: Flagship[], area: Area | null): Flagship[] {
-  if (!area) return sites;
+  if (!area) return sites.filter((s) => located(s) !== 'none');
   if (area.level === 'province' || area.level === 'district') return sites.filter((s) => s.districtId && area.districtIds.includes(s.districtId));
   if (area.level === 'sector') return sites.filter((s) => s.sectorId === area.code);
   return [];

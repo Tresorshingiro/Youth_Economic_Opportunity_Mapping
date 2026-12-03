@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoryCounts, coverage, districtRates, gapMatrix, mostLacking, nationalRate, sitesToNational } from './gaps';
+import { categoryCounts, coverage, districtRates, gapMatrix } from './gaps';
 import type { LayerStats } from './economy';
 
 const D = [
@@ -27,48 +27,29 @@ describe('categoryCounts', () => {
 describe('rates', () => {
   const counts = new Map([['11', 20], ['12', 30], ['22', 0]]);
 
-  it('works out the national rate over every district with youth', () => {
-    // 50 sites for 500,000 youth = 1 per 10,000.
-    expect(nationalRate(counts, D)).toBe(1);
-    expect(nationalRate(new Map(), [])).toBeNull();
-  });
-
-  it('gives each district its rate and its ratio to Rwanda, best first, no rate without youth', () => {
-    const rows = districtRates(counts, D, 1);
-    expect(rows.map((r) => [r.id, r.rate, r.ratio])).toEqual([['11', 2, 2], ['12', 1, 1], ['22', 0, 0], ['99', null, null]]);
+  it('gives each district its rate per 10,000 youth, most first, no rate without youth', () => {
+    const rows = districtRates(counts, D);
+    expect(rows.map((r) => [r.id, r.rate])).toEqual([['11', 2], ['12', 1], ['22', 0], ['99', null]]);
     expect(rows[3].count).toBe(0);
-  });
-
-  it('counts the sites a district needs to reach the national rate', () => {
-    const [, , gisagara] = districtRates(counts, D, 1);
-    expect(sitesToNational(gisagara, 1)).toBe(10);
-    expect(sitesToNational(districtRates(counts, D, 1)[0], 1)).toBe(0);
-    expect(sitesToNational(gisagara, null)).toBe(0);
+    expect(rows[0]).not.toHaveProperty('ratio');
   });
 });
 
-describe('gap matrix and most lacking districts', () => {
+describe('gap matrix', () => {
   const stats = [
     s('banks', [['11', 20], ['12', 30], ['22', 4]]),
-    // Coffee shops: mapped only in Kigali, so not counted as a gap anywhere.
     s('coffee-shops', [['11', 5], ['12', 5]]),
   ];
 
-  it('builds a cell per district and category, with the national rate per category', () => {
+  it('builds a cell per district and category: its rate, its share of the top rate and its place', () => {
     const m = gapMatrix(stats, D.slice(0, 3), ['finance', 'tourism']);
-    expect(m.national.finance).toBeCloseTo(54 / 50);
-    const gis = m.rows.find((r) => r.id === '22')!;
-    expect(gis.cells.map((c) => c.count)).toEqual([4, 0]);
-    expect(gis.cells[0].ratio).toBeCloseTo(0.4 / (54 / 50));
-  });
-
-  it('lists districts under half the national rate, ignoring categories mapped in few districts', () => {
-    const m = gapMatrix(stats, D.slice(0, 3), ['finance', 'tourism']);
+    expect(m).not.toHaveProperty('national');
+    const cell = (id: string, i: number) => m.rows.find((r) => r.id === id)!.cells[i];
+    // Banks per 10,000 youth: Nyarugenge 2, Gasabo 1, Gisagara 0.4.
+    expect([cell('11', 0).share, cell('12', 0).share, cell('22', 0).share]).toEqual([1, 0.5, 0.2]);
+    expect([cell('11', 0).rank, cell('22', 0).rank]).toEqual([1, 3]);
+    expect(m.rated.finance).toBe(3);
+    expect(cell('22', 1)).toMatchObject({ count: 0, rate: 0, share: 0 });
     expect(coverage(stats, 'tourism')).toBe(2);
-    // Floor of 3: banks (3 districts) count, coffee shops (2) do not.
-    expect(mostLacking(m, stats, 3)).toEqual([{ id: '22', name: 'Gisagara', lacking: ['finance'] }]);
-    expect(mostLacking(m, stats, 2)).toEqual([{ id: '22', name: 'Gisagara', lacking: ['finance', 'tourism'] }]);
-    // With the usual floor of 10 districts, nothing here is covered enough to call a gap.
-    expect(mostLacking(m, stats)).toEqual([]);
   });
 });

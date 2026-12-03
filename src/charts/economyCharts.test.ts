@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { coverageOption, cropsOption, foodBasketByDistrictOption, industryOption, layerOption, sectorOption, districtRankingOption } from './economyCharts';
+import { coverageOption, cropHectaresOption, cropsOption, foodBasketTreemapOption, industryOption, layerOption, sectorOption, districtRankingOption } from './economyCharts';
+import { hectaresByDistrict } from '../data/foodBasket';
 import { SECTOR_COLORS } from '../theme';
 import type { SectorId } from '../config/sectors';
 import type { FoodBasketProps } from '../lib/api';
@@ -60,19 +61,85 @@ describe('industryOption', () => {
   });
 });
 
-describe('foodBasketByDistrictOption (review #8)', () => {
+describe('foodBasketTreemapOption', () => {
   const pt = (district_id: string, area_ha?: number): Feature<Point, FoodBasketProps> => ({
     type: 'Feature', geometry: { type: 'Point', coordinates: [30, -2] }, properties: { district_id, area_ha, surveyed: true },
   });
-  const names = new Map([['11', 'Nyarugenge'], ['12', 'Gasabo']]);
+  const districts = [
+    { id: '11', name: 'Nyarugenge', province: 'Kigali City' },
+    { id: '12', name: 'Gasabo', province: 'Kigali City' },
+    { id: '13', name: 'Kicukiro', province: 'Kigali City' },
+    { id: '21', name: 'Nyanza', province: 'Southern' },
+  ];
+  type Node = { name: string; value: number; id?: string; itemStyle: { opacity?: number; color: string }; children?: Node[] };
+  const nodes = (o: unknown) => (o as { series: { type: string; data: Node[] }[] }).series[0];
 
-  it('ranks districts by number of sites and carries hectares', () => {
-    const o = foodBasketByDistrictOption([pt('12', 5), pt('12', 2), pt('11', 40)], names, null, 'light') as unknown as {
-      yAxis: { data: string[] }; series: { data: { value: number; hectares: number }[] }[];
+  it('groups districts with area under their province, largest first, and leaves out districts with none', () => {
+    const rows = hectaresByDistrict([pt('12', 5), pt('12', 2), pt('11', 40), pt('12'), pt('21', 3), pt('31', 99)], districts);
+    const s = nodes(foodBasketTreemapOption(rows, null, 'light'));
+    expect(s.type).toBe('treemap');
+    const sum = (p: Node) => p.children!.reduce((a, d) => a + d.value, 0);
+    expect(s.data.map((p) => [p.name, sum(p)])).toEqual([['Kigali City', 47], ['Southern', 3]]);
+    expect(s.data[0].children!.map((d) => [d.name, d.value])).toEqual([['Nyarugenge', 40], ['Gasabo', 7]]);
+  });
+
+  it('shades bigger areas darker and dims every district but the picked one', () => {
+    const rows = hectaresByDistrict([pt('12', 5), pt('11', 40)], districts);
+    const [kigali] = nodes(foodBasketTreemapOption(rows, '12', 'light')).data;
+    const [nyarugenge, gasabo] = kigali.children!;
+    expect(nyarugenge.itemStyle.color).not.toBe(gasabo.itemStyle.color);
+    expect([nyarugenge.itemStyle.opacity, gasabo.itemStyle.opacity]).toEqual([0.45, 1]);
+  });
+
+  it('gives province headers a plain label, and light boxes dark text, in both modes', () => {
+    const rows = hectaresByDistrict([pt('11', 3), pt('12', 12), pt('13', 25), pt('21', 48)], districts);
+    for (const mode of ['light', 'dark'] as const) {
+      const o = foodBasketTreemapOption(rows, null, mode) as unknown as {
+        series: { levels: { upperLabel?: { formatter: (p: { name: string; value: number }) => string } }[]; data: (Node & { children: (Node & { label: { color: string } })[] })[] }[];
+      };
+      expect(o.series[0].levels[1].upperLabel!.formatter({ name: 'Eastern Province', value: 151_300 })).toBe('Eastern Province  ·  151.3k ha');
+      for (const d of o.series[0].data.flatMap((p) => p.children)) {
+        // White text only on the two darkest light-mode greens; never on a light green.
+        const light = ['#bbf7d0', '#86efac', '#4ade80'].includes(d.itemStyle.color);
+        if (mode === 'light' && light) expect(d.label.color).not.toBe('#ffffff');
+      }
+    }
+  });
+});
+
+describe('hectaresByDistrict', () => {
+  it('totals area and counts sites per district, keeping districts with none', () => {
+    const pt = (district_id: string, area_ha?: number): Feature<Point, FoodBasketProps> => ({
+      type: 'Feature', geometry: { type: 'Point', coordinates: [30, -2] }, properties: { district_id, area_ha, surveyed: true },
+    });
+    const rows = hectaresByDistrict([pt('12', 5), pt('12'), pt('11', 1)], [
+      { id: '11', name: 'Nyarugenge', province: 'Kigali City' }, { id: '12', name: 'Gasabo', province: 'Kigali City' }, { id: '13', name: 'Kicukiro', province: 'Kigali City' },
+    ]);
+    expect(rows.map((r) => [r.name, r.ha, r.sites, r.measured])).toEqual([['Gasabo', 5, 2, 1], ['Nyarugenge', 1, 1, 1], ['Kicukiro', 0, 0, 0]]);
+  });
+});
+
+describe('cropHectaresOption', () => {
+  const site = (area_ha: number | undefined, a: string[], b: string[] = []): Feature<Point, FoodBasketProps> => ({
+    type: 'Feature', geometry: { type: 'Point', coordinates: [30, -2] }, properties: { district_id: '11', area_ha, crops_a: a, crops_b: b, surveyed: true },
+  });
+
+  it('is a crop × season heatmap of the area of the sites growing each crop, largest first', () => {
+    const o = cropHectaresOption([site(10, ['Maize', 'Beans'], ['Beans']), site(4, ['Rice']), site(undefined, ['Rice'])], 'light') as unknown as {
+      xAxis: { data: string[] }; yAxis: { data: string[] }; series: { type: string; data: { value: [number, number, number] }[] }[];
     };
-    expect(o.yAxis.data).toEqual(['Gasabo', 'Nyarugenge']);
-    expect(o.series[0].data[0]).toMatchObject({ value: 2, hectares: 7 });
-    expect(o.series[0].data[1]).toMatchObject({ value: 1, hectares: 40 });
+    // Beans 10 (A) + 10 (B) = 20, Maize 10, Rice 4 (the site with no area adds nothing).
+    expect(o.series[0].type).toBe('heatmap');
+    expect(o.xAxis.data).toEqual(['Season A', 'Season B', 'Season C']);
+    expect(o.yAxis.data).toEqual(['Beans', 'Maize', 'Rice']);
+    const cell = (x: number, y: number) => o.series[0].data.find((d) => d.value[0] === x && d.value[1] === y)!.value[2];
+    expect([cell(0, 0), cell(1, 0), cell(2, 0)]).toEqual([10, 10, 0]);
+    expect([cell(0, 1), cell(0, 2)]).toEqual([10, 4]);
+  });
+
+  it('leaves out crops with no area recorded', () => {
+    const o = cropHectaresOption([site(undefined, ['Wheat']), site(3, ['Maize'])], 'light') as unknown as { yAxis: { data: string[] } };
+    expect(o.yAxis.data).toEqual(['Maize']);
   });
 });
 

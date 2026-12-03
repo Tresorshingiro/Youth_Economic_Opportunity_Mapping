@@ -22,6 +22,27 @@ function inside(x: number, y: number, rings: number[][][]): boolean {
   return hit;
 }
 
+/**
+ * The outer edge of a set of village outlines: an edge shared by two neighbouring villages appears twice
+ * and is dropped, so what is left is the area's boundary (and any hole in it).
+ */
+export function outerEdges(rings: number[][][]): number[][][] {
+  const key = (p: number[]) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`;
+  const seen = new Map<string, { path: number[][]; n: number }>();
+  for (const ring of rings) {
+    for (let i = 0; i + 1 < ring.length; i++) {
+      const a = key(ring[i]);
+      const b = key(ring[i + 1]);
+      if (a === b) continue;
+      const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const e = seen.get(k);
+      if (e) e.n += 1;
+      else seen.set(k, { path: [ring[i], ring[i + 1]], n: 1 });
+    }
+  }
+  return [...seen.values()].filter((e) => e.n === 1).map((e) => e.path);
+}
+
 /** The district a WGS84 point falls in, or null when it is outside all of them. */
 export function districtOfPoint(lon: number, lat: number, districts: DistrictShape[]): string | null {
   return districts.find((d) => inside(lon, lat, d.rings))?.id ?? null;
