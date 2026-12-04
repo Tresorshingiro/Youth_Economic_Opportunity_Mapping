@@ -110,7 +110,7 @@ export default function CentresTab({ mode, province, district, districts, onSele
           <div className="flex h-full min-h-[380px] flex-col gap-2 sm:min-h-[460px]">
             <p className="text-xs text-muted">Click a centre to filter to its district.</p>
             <div className="flex-1">
-              <CentresMap points={points} mode={mode} onPickDistrict={pickDistrict} />
+              <CentresMap points={points} mode={mode} onPickDistrict={pickDistrict} exportTitle={`Youth centres by attendances · ${scopeLabel} · ${yearInfo?.label ?? ''}`} />
             </div>
           </div>
         </div>
@@ -128,10 +128,6 @@ export default function CentresTab({ mode, province, district, districts, onSele
             <EChart option={centreOpt} height={Math.max(180, all.byCentre.length * 22 + 10)} label="Youth centre attendances per centre"
               onClick={(name) => { const c = centres.find((x) => x.name === name); if (c) pickDistrict(c.district); }} />
           </ChartCard>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <ChartCard title="Programmes" subtitle={`Top 15 by attendances · ${scopeLabel} · ${yearInfo?.label ?? ''}`} loading={loading}
           action={<span className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
             {here.byTheme.map((t) => (
@@ -162,6 +158,7 @@ export default function CentresTab({ mode, province, district, districts, onSele
             </dl>
           )}
         </section>
+        </div>
       </div>
     </div>
   );

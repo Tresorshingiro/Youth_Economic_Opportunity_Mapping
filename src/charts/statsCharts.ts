@@ -231,6 +231,8 @@ export function districtStatusOption(
       type: 'bar',
       name: p.name,
       stack: 'status',
+      // The series colour too, so the legend matches the bars (they set theirs per bar, to fade some).
+      itemStyle: { color: c[p.name] },
       barMaxWidth: 14,
       barCategoryGap: '28%',
       cursor: 'pointer',

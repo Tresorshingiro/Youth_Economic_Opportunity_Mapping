@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
+import type { ECharts } from 'echarts/core';
+import ExportMenu from './ExportMenu';
+import { ChartExportContext, chartCanvas } from './chartExport';
 import { Clock, X } from 'lucide-react';
 
 export function KpiCard({ label, value, sub, accent = false, loading = false, icon, footer, title }: {
@@ -55,14 +58,22 @@ export function ChartCard({ title, subtitle, action, children, loading = false, 
   loading?: boolean;
   className?: string;
 }) {
+  // The chart inside (if any) registers itself, so the card can offer it as an image with its title.
+  const [chart, setChart] = useState<ECharts | null>(null);
+  const subRef = useRef<HTMLParagraphElement>(null);
   return (
     <section className={`min-w-0 rounded-xl border border-line bg-card p-3 shadow-card sm:p-4 ${className}`} aria-busy={loading}>
       <div className="mb-3 flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
         <div className="min-w-0">
           <h3 className="text-sm font-semibold text-ink">{title}</h3>
-          {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
+          {subtitle && <p ref={subRef} className="mt-0.5 text-xs text-muted">{subtitle}</p>}
         </div>
-        {action}
+        <div className="ml-auto flex items-start gap-1.5">
+          {action}
+          {chart && !loading && (
+            <ExportMenu title={title} make={() => chartCanvas(chart, title, subRef.current?.textContent?.replace(/\s*·\s*click (a bar |a row |)to (filter|pick[^·]*)/gi, '').trim() || undefined)} />
+          )}
+        </div>
       </div>
       {loading ? (
         <div className="space-y-2.5">
@@ -71,7 +82,7 @@ export function ChartCard({ title, subtitle, action, children, loading = false, 
           ))}
         </div>
       ) : (
-        children
+        <ChartExportContext.Provider value={setChart}>{children}</ChartExportContext.Provider>
       )}
     </section>
   );

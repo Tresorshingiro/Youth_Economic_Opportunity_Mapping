@@ -1,3 +1,4 @@
+import MapExport from './MapExport';
 import { useEffect, useRef, useState } from 'react';
 import '../lib/arcgis';
 import ArcGISMap from '@arcgis/core/Map';
@@ -28,7 +29,11 @@ const COLOR = { light: [37, 99, 235], dark: [96, 165, 250] } as const;
 const size = (total: number, max: number) => (max > 0 ? 9 + 17 * Math.sqrt(total / max) : 10);
 
 /** Youth centres as circles sized by attendances; centres outside the picked area fade. */
-export default function CentresMap({ points, mode, onPickDistrict }: { points: CentrePoint[]; mode: Mode; onPickDistrict?: (district: string) => void }) {
+export default function CentresMap({ points, mode, onPickDistrict, exportTitle = 'Youth centres' }: {
+  points: CentrePoint[]; mode: Mode; onPickDistrict?: (district: string) => void;
+  /** Title of the exported image, e.g. "Youth centres · Kigali · 2023–24". */
+  exportTitle?: string;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<MapView | null>(null);
@@ -138,6 +143,8 @@ export default function CentresMap({ points, mode, onPickDistrict }: { points: C
         <p className="font-semibold text-ink">Youth centres</p>
         <p className="text-muted">Circle size: attendances in the year{unmapped ? ` · ${unmapped} without a position` : ''}</p>
       </div>
+      <MapExport view={() => viewRef.current} title={exportTitle}
+        legend={{ items: [{ color: `rgb(${COLOR[mode].join(',')})`, label: 'Youth centre', shape: 'dot' }], note: `Circle size: attendances in the year${unmapped ? ` · ${unmapped} without a position` : ''}` }} />
     </div>
   );
 }

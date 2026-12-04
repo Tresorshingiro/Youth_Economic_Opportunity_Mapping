@@ -21,6 +21,7 @@ import { DEFAULT_BASEMAP, MAX_ZOOM, PAN_LIMIT, RWANDA_EXTENT, VIEW_LODS, makeBas
 import { addMapControls } from './controls';
 import { createRwandaMask } from './rwandaMask';
 import MapLegend, { rampItems } from './MapLegend';
+import MapExport from './MapExport';
 
 interface Props {
   districts: District[];
@@ -317,6 +318,15 @@ export default function YouthMap({
   const hoveredLabour = hover ? labour.get(hover.id) : undefined;
   const hoveredYouth = hover ? indicators?.get(hover.id) : undefined;
 
+  const legendTitle = custom ? custom.title : neetCounts ? `${neetWho} per district` : showNeet ? 'Youth NEET rate per district' : `${group} per district`;
+  const legendItems = rampItems(colors, edges, isRate ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : kind === 'dec1' ? (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)) : compact);
+  const stepText = isRate ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : kind === 'dec1' ? (edges[1] - edges[0]).toFixed(1) : compact(edges[1] - edges[0]);
+  const legendNote = [
+    selectedDistrict ? `${selectedDistrict.name}: ${selectedValue}` : '',
+    `Equal steps of ${stepText}`,
+    province === 'all' ? '' : `${province} only`,
+    custom?.note ?? '',
+  ].filter(Boolean).join(' · ');
   return (
     <div ref={boxRef} className="relative h-full min-h-[340px] overflow-hidden sm:min-h-[420px] rounded-xl border border-line bg-surface">
       <div ref={host} className="absolute inset-0" />
@@ -374,16 +384,10 @@ export default function YouthMap({
         </div>
       )}
 
-      <MapLegend
-        title={custom ? custom.title : neetCounts ? `${neetWho} per district` : showNeet ? 'Youth NEET rate per district' : `${group} per district`}
-        items={rampItems(colors, edges, isRate ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : kind === 'dec1' ? (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)) : compact)}
-        note={[
-          selectedDistrict ? `${selectedDistrict.name}: ${selectedValue}` : '',
-          `Equal steps of ${isRate ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : kind === 'dec1' ? (edges[1] - edges[0]).toFixed(1) : compact(edges[1] - edges[0])}`,
-          province === 'all' ? '' : `${province} only`,
-          custom?.note ?? '',
-        ].filter(Boolean).join(' · ')}
-      />
+      <MapLegend title={legendTitle} items={legendItems} note={legendNote} />
+      <MapExport view={() => viewRef.current} title={`${legendTitle}${province === 'all' ? ' · Rwanda' : ` · ${province}`}`}
+        subtitle={selectedDistrict ? `${selectedDistrict.name} highlighted: ${selectedValue}` : undefined}
+        legend={{ items: legendItems, note: [`Equal steps of ${stepText}`, custom?.note ?? ''].filter(Boolean).join(' · ') }} />
     </div>
   );
 }

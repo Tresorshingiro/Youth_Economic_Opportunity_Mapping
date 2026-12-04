@@ -53,7 +53,7 @@ function NationalTag({ scope }: { scope?: string | null }) {
   );
 }
 
-/** Map on the left (kept in view while the charts scroll), charts on the right; the district chart below both. */
+/** Map on the left (kept in view while the charts scroll), every chart, the district charts last, on the right (as on the Youth population tab). */
 function Body({ map, district, children }: { map?: ReactNode; district?: ReactNode; children: ReactNode }) {
   if (!map) return <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">{children}{district}</div>;
   return (
@@ -62,9 +62,8 @@ function Body({ map, district, children }: { map?: ReactNode; district?: ReactNo
         <div className="xl:sticky xl:top-20 xl:h-[calc(100vh-6.5rem)]">
           <div className="flex h-full min-h-[380px] flex-col gap-2 sm:min-h-[460px]">{map}</div>
         </div>
-        <div className="space-y-4">{children}</div>
+        <div className="space-y-4">{children}{district}</div>
       </div>
-      {district}
     </>
   );
 }

@@ -19,7 +19,7 @@ import Graphic from '@arcgis/core/Graphic';
 import Polygon from '@arcgis/core/geometry/Polygon';
 import Polyline from '@arcgis/core/geometry/Polyline';
 import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
-import { EXTRA_SERVICES, LAYERS, districtWhere, layerPath, layerWhere, popupSpec, sectorLabel, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
+import { EXTRA_SERVICES, LAYERS, SECTORS, districtWhere, layerPath, layerWhere, popupSpec, sectorLabel, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
 import { toMapGeoJson } from '../data/foodBasket';
 import type { FlagshipSet } from '../data/flagships';
 import type { CoopSet } from '../data/cooperatives';
@@ -34,6 +34,8 @@ import { DEFAULT_BASEMAP, MAX_ZOOM, PAN_LIMIT, RWANDA_EXTENT, VIEW_LODS, isDarkB
 import { addMapControls } from './controls';
 import { createRwandaMask } from './rwandaMask';
 import EconomyFilterPanel from './EconomyFilterPanel';
+import MapExport from './MapExport';
+import type { LegendRow } from '../lib/exportImage';
 import { layerStyle, type LayerStyle, type MarkerShape } from './layerStyle';
 
 interface Props {
@@ -714,6 +716,18 @@ export default function EconomyMap({
     };
   }, [areaCode, areaRings]);
 
+  // The exported image's title and legend: the district shading, or the categories (or layers) on show.
+  const shownLayers = LAYERS.filter((d) => layerShown(filter, d.key));
+  const shownSectors = SECTORS.filter((s) => shownLayers.some((d) => d.sector === s.id));
+  const exportTitle = density
+    ? `${density.measure === 'total' ? 'Opportunities mapped per district' : 'Opportunities mapped per 10,000 youth'} · ${scopeLabel}`
+    : `${byLayer && shownSectors.length === 1 ? shownSectors[0].label : 'Economic opportunities'} mapped · ${scopeLabel}`;
+  const exportItems: LegendRow[] = density && style
+    ? [...style.classes.map((c, i) => ({ color: style.colors[i], label: c.label })), { color: `rgba(${NONE_FILL.join(',')})`, label: 'None mapped' }]
+    : byLayer
+      ? shownLayers.map((d) => ({ color: styleOf(d).color, label: `${d.title}${layerCounts.has(d.key) ? ` (${fmt(layerCounts.get(d.key)!)})` : ''}`, shape: 'dot' as const }))
+      : shownSectors.map((s) => ({ color: SECTOR_COLORS[s.id][mode], label: `${s.label}${sectorCounts[s.id] !== undefined ? ` (${fmt(sectorCounts[s.id]!)})` : ''}`, shape: 'dot' as const }));
+
   return (
     <div ref={boxRef} className="relative h-full min-h-[420px] overflow-hidden sm:min-h-[460px] rounded-xl border border-line bg-surface">
       <div ref={host} className="absolute inset-0" aria-label="Map of economic opportunities" />
@@ -781,6 +795,10 @@ export default function EconomyMap({
           <p className="mt-2 text-[10.5px] leading-snug text-muted">Pick a category above to see its sites on the map.</p>
         </div>
       )}
+
+      <MapExport view={() => viewRef.current} title={exportTitle}
+        subtitle={density ? undefined : `${fmt(shownTotal)} sites on the map`}
+        legend={{ items: exportItems, note: density ? 'Opportunities as mapped: a light district may have few records, not few opportunities.' : undefined }} />
 
       {createPortal(
         <EconomyFilterPanel filter={filter} onChange={onFilter} sectorCounts={sectorCounts} layerCounts={layerCounts}
