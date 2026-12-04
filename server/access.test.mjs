@@ -300,7 +300,7 @@ describe('food basket, health and mining services', () => {
   it('forwards queries to the agriculture flagship table, the coffee washing stations, the markets and the industrial parks', async () => {
     const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
-    for (const path of ['agriculture_flagship_project/FeatureServer/29', 'Agriculture_Cooperatives/FeatureServer/0','Coffee_Washing_Stations/FeatureServer/0', 'Tea_Factory/FeatureServer/0', 'Coffee_trees_per_Sector/FeatureServer/0', 'markets/FeatureServer/0', 'Industrial_parks/FeatureServer/10', 'Village_Unemployed_Job_Seekers/FeatureServer/9']) {
+    for (const path of ['agriculture_flagship_project/FeatureServer/29', 'Agriculture_Cooperatives/FeatureServer/0','Coffee_Washing_Stations/FeatureServer/0', 'Tea_Factory/FeatureServer/0', 'Coffee_trees_per_Sector/FeatureServer/0', 'markets/FeatureServer/0', 'Industrial_parks/FeatureServer/10', 'Village_Unemployed_Job_Seekers/FeatureServer/9', 'Government_Project/FeatureServer/20']) {
       const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${path}/query?where=1%3D1&f=json`, headers: { cookie } }));
       expect(res.statusCode, path).toBe(200);
     }

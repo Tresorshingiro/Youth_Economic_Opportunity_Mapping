@@ -22,8 +22,6 @@ import { AuthExpiredError, queryAll } from '../lib/api';
 import { fmt, pct } from '../lib/format';
 import { useTheme } from '../theme';
 import EconomyMap from '../maps/EconomyMap';
-import FlagshipList from '../components/FlagshipList';
-import { flagshipsInArea, located } from '../data/flagships';
 
 const FDA_DEF = LAYERS.find((l) => l.key === 'fda-industries')!;
 const FDA_LAYER = layerPath(FDA_DEF);
@@ -90,9 +88,6 @@ export default function EconomyPage() {
   const topOpt = useMemo(() => districtRankingOption(ranking.byDistrict, activeList, highlightDistrict, mode), [ranking.byDistrict, activeList.join(), highlightDistrict, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const covOpt = useMemo(() => coverageOption(summary.coverage, area ? shortLabel : null, mode), [summary.coverage, area, shortLabel, mode]);
   const basketHere = useMemo(() => basketInArea(foodBasket, area), [foodBasket, area]);
-  const flagshipsHere = useMemo(() => flagshipsInArea(flagships?.sites ?? [], area), [flagships, area]);
-  const flagshipsUnlocated = useMemo(() => (area ? [] : (flagships?.sites ?? []).filter((s) => located(s) === 'none')), [flagships, area]);
-  const flagshipYouth = [...flagshipsHere, ...flagshipsUnlocated].reduce((a, s) => a + (s.youthJobs ?? 0), 0);
   const cropOpt = useMemo(() => cropsOption(basketHere, null, mode), [basketHere, mode]);
   // Records of one layer in the current area.
   const countOf = (s: LayerStats | undefined) => {
@@ -264,13 +259,6 @@ export default function EconomyPage() {
             </ChartCard>
           )}
 
-          {active.has('projects') && !hidden.has('flagships') && flagships && (
-            <ChartCard title="Youth agri flagship projects"
-              subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel}${flagshipYouth ? ` · ${fmt(flagshipYouth)} youth members / jobs recorded` : ''}`}
-              action={<span title="The flagship table has no coordinates: each site is shown on the map as the sector it names, or its whole district (dashed outline) when no sector is given. Sites with no district yet are listed but not mapped." className="text-muted"><Info size={15} aria-hidden /></span>}>
-              <FlagshipList sites={flagshipsHere} unlocated={flagshipsUnlocated} onPickDistrict={(id) => setArea(id === areaCode ? null : id)} />
-            </ChartCard>
-          )}
 
           <ChartCard title="Opportunities per 10,000 youth, by district and category"
             subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · each box: the district's rate as a % of the highest district in that category · click a box to open it`}

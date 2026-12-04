@@ -128,6 +128,8 @@ export const EXTRA_SERVICES = {
   education: '/api/portal/srv/rest/services/Education_Facilities/FeatureServer',
   /** Unemployed job seekers per village, all ages and youth, by sector sought (layer 9). */
   jobSeekers: `${HOSTED}/Village_Unemployed_Job_Seekers/FeatureServer`,
+  /** Government projects (layer 20): one point per project and district it runs in; the district is named, the point is not the site. */
+  govProjects: `${HOSTED}/Government_Project/FeatureServer`,
 } as const;
 const OPPORTUNITIES = `${HOSTED}/Youth_Opportunities/FeatureServer`;
 
@@ -225,6 +227,11 @@ export const LAYERS: LayerDef[] = [
     ] },
   // Youth agriculture flagship sites: a table without coordinates, shown as the sector (or district) each site names.
   // One feature per place; the popup lists the sites in it.
+  // Government projects by ministry: a point per project and district. Projects with no district ("Not specified",
+  // national programmes) are left off the map and the counts, and listed apart on the tab.
+  { key: 'gov-projects', sector: 'projects', title: 'Government projects', source: svc(20, EXTRA_SERVICES.govProjects), nameField: 'project_name',
+    districtJoin: 'name', baseWhere: "district <> 'Not specified'",
+    popupFields: [{ field: 'ministry', label: 'Ministry' }, { field: 'budget_agency', label: 'Budget agency' }, { field: 'district', label: 'District' }] },
   { key: 'flagships', sector: 'projects', title: 'Youth agri flagship sites', source: { kind: 'flagship' }, nameField: 'title',
     popupFields: [
       { field: 'place', label: 'Where' },

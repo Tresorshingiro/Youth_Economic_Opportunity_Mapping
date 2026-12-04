@@ -1,21 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { breakdownOption, cellTarget, gapRankOption, heatmapOption } from './gapCharts';
+import { breakdownOption, cellTarget, heatmapOption, layerStackOption, pairedDistrictOption } from './gapCharts';
 import type { DistrictRate, GapMatrix } from '../data/gaps';
 
 const row = (id: string, name: string, rate: number | null): DistrictRate => ({ id, name, province: 'P', youth: 1000, count: 1, rate });
 
 type Bar = { yAxis: { data: string[] }; series: { data: { value: number; itemStyle: { color: string } }[]; markLine?: unknown }[] };
 
-describe('gapRankOption', () => {
-  it('ranks districts in one colour, with no national line', () => {
-    const o = gapRankOption([row('11', 'A', 4), row('12', 'B', 1), row('13', 'C', null)], null, 'light', '#16a34a') as unknown as Bar;
-    expect(o.yAxis.data).toEqual(['A', 'B']);
-    expect(o.series[0].data.map((d) => d.itemStyle.color)).toEqual(['#16a34a', '#16a34a']);
-    expect(o.series[0].markLine).toBeUndefined();
+describe('pairedDistrictOption', () => {
+  it('shows sites and the rate per 10,000 youth on one list of districts, most sites first, with no national line', () => {
+    const rows = [{ ...row('11', 'A', 4), count: 2 }, { ...row('12', 'B', 1), count: 9 }, { ...row('13', 'C', null), count: 0 }];
+    const o = pairedDistrictOption(rows, null, 'light', '#16a34a') as unknown as { yAxis: { data: string[] }[]; series: { data: { value: number }[] }[] };
+    expect(o.yAxis[0].data).toEqual(['B', 'A', 'C']);
+    expect(o.yAxis[1].data).toEqual(o.yAxis[0].data);
+    expect(o.series[0].data.map((d) => d.value)).toEqual([9, 2, 0]);
+    expect(o.series[1].data.map((d) => d.value)).toEqual([1, 4, 0]);
     expect(JSON.stringify(o)).not.toMatch(/rwanda/i);
   });
 });
 
+describe('layerStackOption', () => {
+  it('stacks each sub-category per district, most sites first, with the total on a bar the legend leaves out', () => {
+    const o = layerStackOption(
+      [{ id: '11', name: 'A', province: 'P', byLayer: { a: 1, b: 1 } }, { id: '12', name: 'B', province: 'P', byLayer: { a: 5 } }],
+      [{ key: 'a', title: 'Hotels', color: '#000' }, { key: 'b', title: 'Bars', color: '#111' }], null, 'light',
+    ) as unknown as { legend: { data: string[] }; yAxis: { data: string[] }; series: { name: string }[] };
+    expect(o.yAxis.data).toEqual(['B', 'A']);
+    expect(o.series.map((s) => s.name)).toEqual(['Hotels', 'Bars', 'Total']);
+    expect(o.legend.data).toEqual(['Hotels', 'Bars']);
+  });
+});
 describe('heatmapOption', () => {
   it('puts a cell per district and category, shaded by its share of the column top, named for clicks', () => {
     const m: GapMatrix = {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, cleanup, render, screen, within } from '@testing-library/react';
 import CategoryView, { type CategoryViewProps } from './CategoryView';
 import { ThemeProvider } from '../theme';
 import type { LayerStats } from '../data/economy';
@@ -176,6 +176,20 @@ describe('CategoryView', () => {
     expect(screen.getByRole('img', { name: /tourism & hospitality sites mapped by sub-category/i })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /sites per district, stacked by type/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^museums/i })).toBeInTheDocument();
+    expect(screen.queryByText('What is mapped')).toBeNull();
+  });
+  it('gives the remaining tabs the same format: pie or figure card, sites beside the rate, stacked types, no layer list', () => {
+    setup({ cat: 'health', stats: [
+      { key: 'health-centres', status: 'ok', byDistrict: new Map([['11', 8]]) },
+      { key: 'hospitals', status: 'ok', byDistrict: new Map([['12', 2]]) },
+    ] });
+    expect(screen.getByRole('img', { name: /health sites and sites per 10,000 youth by district/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /health sites per district, stacked by type/i })).toBeInTheDocument();
+    expect(screen.queryByText('What is mapped')).toBeNull();
+    cleanup();
+    setup({ cat: 'transport', stats: [{ key: 'garages', status: 'ok', byDistrict: new Map([['11', 3]]) }] });
+    expect(screen.getByText('Transport & Services at a glance')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /stacked by type/i })).toBeNull();
     expect(screen.queryByText('What is mapped')).toBeNull();
   });
   it('says so when nothing of the category is mapped', () => {

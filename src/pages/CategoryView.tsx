@@ -5,9 +5,10 @@ import { ChartCard, KpiCard, ShareBar } from '../components/Cards';
 import Segmented from '../components/Segmented';
 import DistrictTable from '../components/DistrictTable';
 import FlagshipList from '../components/FlagshipList';
-import { breakdownOption, gapRankOption, GAP_COLOR, layerStackOption, pairedDistrictOption } from '../charts/gapCharts';
+import { breakdownOption, layerStackOption, pairedDistrictOption } from '../charts/gapCharts';
 import type { ExtraColumn } from '../components/DistrictTable';
 import { fetchJobSeekers, type DistrictSeekers } from '../data/jobSeekers';
+import { GOV_PROJECT_FIELDS, byMinistry, parseGovProjects, projectsInArea, type GovProject } from '../data/govProjects';
 import { fileName } from '../lib/exportImage';
 import { cropHectaresOption, fmtHa, foodBasketTreemapOption, industryOption } from '../charts/economyCharts';
 import { hectaresByDistrict, siteHa } from '../data/foodBasket';
@@ -17,7 +18,7 @@ import { rankOption } from '../charts/districtCharts';
 import { areaLabel, areaShortLabel, PROVINCES, type Area } from '../data/area';
 import type { LayerStats } from '../data/economy';
 import { densityValues, fmtDensity, type DensityMeasure } from '../data/density';
-import { categoryCounts, districtRates, PER, MIN_COVERAGE } from '../data/gaps';
+import { categoryCounts, districtRates, PER } from '../data/gaps';
 import { defaultFilter, selectSector, type SectorFilter } from '../data/sectorFilter';
 import { flagshipsInArea, located, type FlagshipSet } from '../data/flagships';
 import { coopsInArea, summarizeCoops, type CoopSet } from '../data/cooperatives';
@@ -50,12 +51,9 @@ export interface CategoryViewProps {
 export const DATA_NOTE = 'Counts are what is mapped; low figures can mean the layer has not been collected there yet.';
 
 const PARKS_DEF = LAYERS.find((l) => l.key === 'industrial-parks')!;
-/** Categories showing sites per district beside sites per 10,000 youth (in place of the rate alone). */
-const PAIRED = new Set<SectorId>(['trade', 'mining', 'agriculture', 'finance', 'tourism']);
-/** Categories with a chart of sites per district stacked by sub-category. */
-const STACKED = new Set<SectorId>(['trade', 'agriculture', 'tourism']);
-/** Categories without the "What is mapped" list (the feedback asked for it gone; the pie and table say the same). */
-const NO_LAYER_LIST = new Set<SectorId>(['trade', 'industry', 'mining', 'agriculture', 'finance', 'tourism']);
+/** Ministry colours on the On-going projects tab, in a fixed order (most projects first). */
+const MINISTRY_HUES = ['#2563eb', '#16a34a', '#f59e0b', '#7c3aed', '#db2777', '#0e7490', '#dc2626', '#64748b', '#a16207'];
+
 
 /**
  * One category, built around the Minister's question: where are its opportunities for young people? Every rate
@@ -142,6 +140,29 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     return m;
   }, [parks, districts]);
 
+  // Government projects (On-going projects tab): read once, one entry per project with the districts it runs in.
+  const [govProjects, setGovProjects] = useState<GovProject[] | null>(null);
+  useEffect(() => {
+    if (cat !== 'projects' || govProjects || !districts.length) return;
+    let live = true;
+    queryAll(`${EXTRA_SERVICES.govProjects}/20`, '1=1', GOV_PROJECT_FIELDS)
+      .then((r) => live && setGovProjects(parseGovProjects(r, new Map(districts.map((d) => [d.id, d.name])))))
+      .catch((e) => live && !(e instanceof AuthExpiredError) && setGovProjects([]));
+    return () => {
+      live = false;
+    };
+  }, [cat, govProjects, districts]);
+  const projectsHere = useMemo(() => projectsInArea(govProjects ?? [], area), [govProjects, area]);
+  const ministries = useMemo(() => byMinistry(projectsHere), [projectsHere]);
+  // A ministry (pie) or one project (list) picked: the map shows only its points.
+  const [projectPick, setProjectPick] = useState<{ kind: 'ministry' | 'project'; value: string } | null>(null);
+  useEffect(() => setProjectPick(null), [area?.code]);
+  const pickProject = (kind: 'ministry' | 'project', value: string) =>
+    setProjectPick((p) => (p && p.kind === kind && p.value === value ? null : { kind, value }));
+  const ministryOpt = useMemo(() => donut(mode, ministries.map((m, i) => ({ name: m.ministry, value: m.count, color: MINISTRY_HUES[i % MINISTRY_HUES.length] })),
+    'projects', projectPick?.kind === 'ministry' ? projectPick.value : null), [ministries, mode, projectPick]);
+  const [projectQuery, setProjectQuery] = useState('');
+
   // Registered unemployed job seekers per district (village register), for Mining.
   const [seekers, setSeekers] = useState<Map<string, DistrictSeekers> | null>(null);
   const [seekersFailed, setSeekersFailed] = useState(false);
@@ -173,17 +194,16 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     name: 'Coffee trees (2015)', color: '#92400e', show: (v) => fmt(Math.round(v)), axis: (v) => (v >= 1e6 ? `${v / 1e6}M` : v >= 1e3 ? `${v / 1e3}k` : String(v)),
     footnote: 'coffee tree census 2015',
   }) : {}), [trees, districtCode, mode]);
-  const rankOpt = useMemo(() => gapRankOption(rows, districtCode, mode, color), [rows, districtCode, mode, color]);
   // Sites per district beside sites per 10,000 youth, on one list of districts.
-  const paired = PAIRED.has(cat);
-  const pairedOpt = useMemo(() => (paired ? pairedDistrictOption(rows, districtCode, mode, color, { countName: cat === 'mining' ? 'Mining sites' : cat === 'finance' ? 'Bank branches' : 'Sites' }) : {}),
-    [paired, rows, districtCode, mode, color, cat]);
+  const pairedOpt = useMemo(() => (pairedDistrictOption(rows, districtCode, mode, color, { countName: cat === 'mining' ? 'Mining sites' : cat === 'finance' ? 'Bank branches' : 'Sites' })),
+    [rows, districtCode, mode, color, cat]);
   // Each sub-category's sites per district (layers that loaded and are counted).
   const layerByDistrict = (key: string) => stats.find((s) => s.key === key && s.status === 'ok')?.byDistrict;
-  const stackOpt = useMemo(() => (STACKED.has(cat) ? layerStackOption(
+  const stacked = counted.length > 1 && cat !== 'industry';
+  const stackOpt = useMemo(() => (stacked ? layerStackOption(
     scopeDistricts.map((d) => ({ id: d.id, name: d.name, province: d.province, byLayer: Object.fromEntries(counted.map((l) => [l.key, layerByDistrict(l.key)?.get(d.id) ?? 0])) })),
     counted.map((l) => ({ key: l.key, title: l.title, color: layerStyle(l, mode, true).color })), districtCode, mode,
-  ) : {}), [cat, scopeDistricts, stats, districtCode, mode, counted.map((l) => l.key).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  ) : {}), [stacked, scopeDistricts, stats, districtCode, mode, counted.map((l) => l.key).join()]); // eslint-disable-line react-hooks/exhaustive-deps
   // Industry: park area and food & beverage industries per district.
   const parkHaOpt = useMemo(() => (cat === 'industry' ? rankOption(
     scopeDistricts.filter((d) => (parkHa.get(d.id)?.ha ?? 0) > 0).map((d) => ({ id: d.id, name: d.name, province: d.province, value: parkHa.get(d.id)!.ha,
@@ -283,7 +303,8 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
       : [name === 'Not recorded' ? '' : name];
     setPickedValues({ name, values });
   };
-  const fieldFilter = single && subGroup && pickedValues ? { layer: subGroup.layer, field: subGroup.field, values: pickedValues.values } : null;
+  const fieldFilter = projectPick ? { layer: 'gov-projects', field: projectPick.kind === 'ministry' ? 'ministry' : 'project_name', values: [projectPick.value] }
+    : single && subGroup && pickedValues ? { layer: subGroup.layer, field: subGroup.field, values: pickedValues.values } : null;
   const subOpt = useMemo(() => donut(mode, subSlices, 'sites', pickedSlice), [subSlices, mode, pickedSlice]);
   const showSub = !single || !!subGroup || detail.loading;
 
@@ -355,7 +376,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             }))} />
           </ChartCard>
         )}
-        {cat === 'finance' && (
+        {counted.length === 1 && cat !== 'mining' && (
           <ChartCard title={`${label} at a glance`} subtitle={scopeLabel} loading={loading}>
             <StatTiles items={counted.map((l) => ({
               label: l.title,
@@ -379,7 +400,31 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             ]} />
           </ChartCard>
         )}
-        {showSub && cat !== 'industry' && (
+        {cat === 'projects' && (
+          <ChartCard title={`${label} at a glance`} subtitle={scopeLabel} loading={loading || govProjects === null}
+            action={<span title="Government projects: one entry per project, in the districts it runs in, from the Government_Project layer. Youth agri flagship sites: the Ministry of Youth and Arts flagship table." className="text-muted"><Info size={15} aria-hidden /></span>}>
+            <StatTiles items={[
+              {
+                label: 'Government projects', value: fmt(projectsHere.length),
+                sub: `${fmt(ministries.length)} ministries${!area && projectsHere.some((p) => p.national) ? ` · ${fmt(projectsHere.filter((p) => p.national && !p.districts.length).length)} national, no district` : area && area.level !== 'province' && area.level !== 'district' ? ' · in the whole district' : ''}`,
+                color: SECTOR_COLORS.projects[mode],
+              },
+              ...counted.filter((l) => l.key === 'flagships').map((l) => ({ label: l.title, value: fmt(byLayer.get(l.key) ?? 0), sub: 'Youth agriculture, MoYA', color: layerStyle(l, mode, true).color })),
+            ]} />
+          </ChartCard>
+        )}
+        {cat === 'projects' && (
+          <ChartCard title="Government projects by ministry" loading={govProjects === null}
+            subtitle={`${fmt(projectsHere.length)} projects · ${scopeLabel} · click a ministry to show its projects alone on the map`}>
+            {ministries.length ? (
+              <>
+                <EChart option={ministryOpt} height={Math.max(200, ministries.length * 24 + 40)} label={`Government projects by ministry, ${scopeLabel}`} onClick={(name) => pickProject('ministry', name)} />
+                <ul className="sr-only">{ministries.map((m) => <li key={m.ministry}>{m.ministry}: {fmt(m.count)}</li>)}</ul>
+              </>
+            ) : <p className="py-6 text-center text-sm text-muted">No government project recorded in {shortLabel}.</p>}
+          </ChartCard>
+        )}
+        {showSub && cat !== 'industry' && cat !== 'projects' && (
           <ChartCard title={single ? subGroup?.title ?? `${label} by type` : `${label} by sub-category`}
             subtitle={`Share of the ${fmt(subSlices.reduce((a, d) => a + d.value, 0))} sites mapped · ${scopeLabel} · click a slice to show it alone on the map`}
             loading={single ? detail.loading : loading}
@@ -394,7 +439,6 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             ) : <p className="py-6 text-center text-sm text-muted">Nothing mapped for {label} in {shortLabel}.</p>}
           </ChartCard>
         )}
-        {paired ? (
           <ChartCard title={`${cat === 'mining' ? 'Mining sites' : cat === 'finance' ? 'Bank branches' : `${label} sites`} per district`}
             subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · sites, and sites per 10,000 youth · most sites first · click to pick`}
             loading={loading}>
@@ -404,19 +448,8 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
               <p className="py-8 text-center text-sm text-muted">Nothing mapped for {label} in {provinceName ?? 'Rwanda'} yet.</p>
             )}
           </ChartCard>
-        ) : (
-          <ChartCard title={`${label} per 10,000 youth, by district`}
-            subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'}, most first · click to pick`}
-            loading={loading}>
-            {anything ? (
-              <EChart option={rankOpt} height={Math.max(180, rated.length * 22 + 16)} label={`${label} sites per 10,000 youth by district`} onClick={pickByName} />
-            ) : (
-              <p className="py-8 text-center text-sm text-muted">Nothing mapped for {label} in {provinceName ?? 'Rwanda'} yet.</p>
-            )}
-          </ChartCard>
-        )}
 
-        {STACKED.has(cat) && anything && counted.length > 1 && (
+        {stacked && anything && (
           <ChartCard title={`${label} sites per district, by type`}
             subtitle={`${counted.map((l) => l.title).join(', ')} · ${provinceName ? `districts in ${provinceName}` : 'all 30 districts'}, most first · click to pick`}
             loading={loading}>
@@ -440,34 +473,6 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
           </ChartCard>
         )}
 
-        {!NO_LAYER_LIST.has(cat) && (
-        <ChartCard title="What is mapped" subtitle={`Layers in ${label} · ${scopeLabel}`} loading={loading}
-          action={<span title={`Coverage: districts where the layer has at least one record. Under ${MIN_COVERAGE} of 30 means the layer was collected in a few places only.`} className="text-muted"><Info size={15} aria-hidden /></span>}>
-          <ul className="divide-y divide-line/70">
-            {layers.map((l) => {
-              const s = stats.find((x) => x.key === l.key);
-              const failed = !s || s.status !== 'ok';
-              const cov = failed ? 0 : [...s.byDistrict.values()].filter((n) => n > 0).length;
-              return (
-                <li key={l.key} className="flex items-center gap-3 py-2 text-sm">
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium text-ink">{l.title}</span>
-                    <span className="mt-1 flex items-center gap-2 text-[11px] text-muted">
-                      <span className="h-1 w-20 overflow-hidden rounded-full bg-surface" aria-hidden>
-                        <span className="block h-full rounded-full" style={{ width: `${(cov / 30) * 100}%`, background: cov < MIN_COVERAGE ? GAP_COLOR[mode] : color }} />
-                      </span>
-                      {failed ? 'Could not be loaded' : `${cov} of 30 districts`}
-                      {!failed && cov < MIN_COVERAGE && <span className="rounded-full bg-gap-soft px-1.5 py-px font-medium text-gap">Few districts</span>}
-                      {l.defaultHidden && <span className="rounded-full bg-surface px-1.5 py-px">Not counted in rates</span>}
-                    </span>
-                  </span>
-                  <span className="tabular shrink-0 text-right text-ink2">{failed ? <AlertTriangle size={14} className="text-amber-500" aria-label="Not loaded" /> : `${fmt(byLayer.get(l.key) ?? 0)} sites`}</span>
-                </li>
-              );
-            })}
-          </ul>
-        </ChartCard>
-        )}
 
         {/* A breakdown already shown whole in the pie at the top is not repeated. */}
         {detail.groups.filter((g) => !(g === subGroup && g.rows.length <= 7)).map((g) => (
@@ -579,6 +584,34 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
                 </div>
               </div>
             ) : <p className="py-6 text-center text-sm text-muted">No agriculture cooperatives recorded in {shortLabel}.</p>}
+          </ChartCard>
+        )}
+        {cat === 'projects' && (
+          <ChartCard title="Government projects" loading={govProjects === null}
+            subtitle={`${fmt(projectsHere.length)} projects · ${scopeLabel} · click one to show it alone on the map`}>
+            <input type="search" value={projectQuery} onChange={(e) => setProjectQuery(e.target.value)} placeholder="Search a project, ministry or agency"
+              aria-label="Search government projects"
+              className="mb-2 w-full rounded-md border border-line bg-card px-2.5 py-1.5 text-sm text-ink placeholder:text-muted focus:border-accent focus:outline-none" />
+            <ul className="max-h-[440px] divide-y divide-line/70 overflow-y-auto">
+              {projectsHere.filter((p) => !projectQuery.trim() || `${p.name} ${p.ministry} ${p.agency}`.toLowerCase().includes(projectQuery.trim().toLowerCase())).map((p) => {
+                const on = projectPick?.kind === 'project' && projectPick.value === p.name;
+                const mapped = p.districts.length > 0;
+                return (
+                  <li key={p.name}>
+                    <button type="button" disabled={!mapped} onClick={() => pickProject('project', p.name)} aria-pressed={on}
+                      className={`flex w-full items-baseline justify-between gap-3 px-1 py-2 text-left transition ${on ? 'bg-accent-soft' : mapped ? 'hover:bg-surface' : 'cursor-default'}`}>
+                      <span className="min-w-0">
+                        <span className={`block text-sm font-medium ${on ? 'text-accent-strong' : 'text-ink'}`}>{p.name}</span>
+                        <span className="text-[11px] text-muted">{[p.ministry, p.agency && p.agency !== p.ministry ? p.agency : ''].filter(Boolean).join(' · ')}</span>
+                      </span>
+                      <span className="tabular shrink-0 text-xs text-ink2">
+                        {p.districts.length === 30 ? 'All districts' : mapped ? `${p.districts.length} district${p.districts.length === 1 ? '' : 's'}` : 'National, no district'}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </ChartCard>
         )}
         {cat === 'projects' && flagships && (

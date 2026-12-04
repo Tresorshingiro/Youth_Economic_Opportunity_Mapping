@@ -23,41 +23,6 @@ const ordinal = (n: number) => {
   return `${n}${teen ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`;
 };
 
-/** Districts by sites per 10,000 youth, most first, in the category's colour. */
-export function gapRankOption(rows: DistrictRate[], selected: string | null, mode: Mode, color: string): EChartsCoreOption {
-  const t = chartTheme(mode);
-  const shown = rows.filter((r) => r.rate !== null);
-  return {
-    animationDuration: 300,
-    grid: { left: 4, right: 56, top: 4, bottom: 4, containLabel: true },
-    tooltip: {
-      ...t.tooltip,
-      trigger: 'axis',
-      axisPointer: t.axisPointer,
-      formatter: (ps: { dataIndex: number }[]) => {
-        const r = shown[ps[0].dataIndex];
-        return tipTitle(r.name) + tipRow(color, 'Per 10,000 youth', fmtDensity(r.rate!)) + tipRow(t.c.muted, 'Sites', fmt(r.count)) +
-          tipRow(t.c.muted, 'Youth (16–30)', fmt(r.youth)) +
-          `<div style="color:${t.c.muted};margin-top:4px">${escapeHtml(r.province)} · click to pick</div>`;
-      },
-    },
-    xAxis: { type: 'value', ...t.axis, axisLine: { show: false }, axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => fmtDensity(v) } },
-    yAxis: { type: 'category', inverse: true, data: shown.map((r) => r.name), ...t.axis, axisLabel: { ...t.axis.axisLabel, color: t.c.ink2 } },
-    series: [{
-      type: 'bar',
-      name: 'Per 10,000 youth',
-      barMaxWidth: 12,
-      barCategoryGap: '28%',
-      cursor: 'pointer',
-      data: shown.map((r) => ({
-        value: r.rate!,
-        itemStyle: { color, borderRadius: [0, 4, 4, 0], opacity: selected === null || r.id === selected ? 1 : 0.4 },
-      })),
-      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number }) => fmtDensity(p.value) },
-    }],
-  };
-}
-
 /**
  * Every district against every category: each cell is shaded by the district's rate per 10,000 youth as a share
  * of the highest district rate in that category, so every column uses its own scale. Cell names are
