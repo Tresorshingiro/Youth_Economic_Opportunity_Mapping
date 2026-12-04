@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere, layerPath, layerWhere, needsSpatial, popupSpec } from './sectors';
+import { LAYERS, PENDING_SECTORS, SECTORS, districtWhere, layerPath, layerWhere, needsSpatial, popupSpec, valuesWhere } from './sectors';
 import type { Area } from '../data/area';
 
 const GASABO: Area = { code: '12', level: 'district', names: { province: 'City of Kigali', district: 'Gasabo' }, districtIds: ['12'] };
@@ -51,9 +51,9 @@ describe('LAYERS', () => {
     expect(layerWhere(mining, GASABO, ctx)).toBe(`(${mining.baseWhere}) AND (UPPER(district) = 'GASABO')`);
   });
 
-  it('puts Bralirwa under Industry & Manufacturing, hidden by default', () => {
+  it('puts Bralirwa under Trade & Commerce, hidden by default', () => {
     const b = LAYERS.find((l) => l.source.kind === 'service' && !l.source.service && l.source.id === 2);
-    expect(b?.sector).toBe('industry');
+    expect(b?.sector).toBe('trade');
     expect(b?.defaultHidden).toBe(true);
   });
 });
@@ -201,5 +201,25 @@ describe('districtWhere', () => {
   it('rejects anything else', () => {
     expect(() => districtWhere("12' OR 1=1")).toThrow();
     expect(() => districtWhere('123')).toThrow();
+  });
+});
+
+describe('valuesWhere', () => {
+  it('narrows a layer to some values of a field, quoting each', () => {
+    expect(valuesWhere('commodity', ['Coltan', "Wolfram's"])).toBe("commodity IN ('Coltan','Wolfram''s')");
+  });
+  it('treats an empty value as not recorded', () => {
+    expect(valuesWhere('commodity', ['Gold', ''])).toBe("commodity IN ('Gold') OR (commodity IS NULL OR commodity = '')");
+    expect(valuesWhere('commodity', [])).toBe('1=0');
+  });
+  it('refuses a field name that is not a plain word', () => {
+    expect(() => valuesWhere('x; DROP', ['a'])).toThrow();
+  });
+});
+describe('On-going projects (MoYA)', () => {
+  it('holds the youth agriculture flagship sites, out of Agriculture', () => {
+    expect(LAYERS.find((l) => l.key === 'flagships')?.sector).toBe('projects');
+    expect(SECTORS.find((s) => s.id === 'projects')?.label).toBe('On-going projects (MoYA)');
+    expect(LAYERS.filter((l) => l.sector === 'agriculture').map((l) => l.key)).toEqual(['food-basket', 'coffee-washing', 'tea-factories', 'cooperatives']);
   });
 });

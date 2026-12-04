@@ -41,9 +41,9 @@ describe('CategoryTabs', () => {
     expect(onTab).toHaveBeenCalledWith(null);
   });
 
-  it('flags a category whose layer failed, and shows pending categories as information', () => {
+  it('flags a category whose layer failed, and does not list the pending categories', () => {
     setup();
     expect(screen.getByLabelText(/bank branches could not be loaded/i)).toBeInTheDocument();
-    expect(screen.getByText(/data pending/i).closest('[role="tab"]')).toBeNull();
+    expect(screen.queryByText(/data pending/i)).toBeNull();
   });
 });

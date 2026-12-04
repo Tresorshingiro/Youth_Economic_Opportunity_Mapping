@@ -19,7 +19,7 @@ import Graphic from '@arcgis/core/Graphic';
 import Polygon from '@arcgis/core/geometry/Polygon';
 import Polyline from '@arcgis/core/geometry/Polyline';
 import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
-import { EXTRA_SERVICES, LAYERS, SECTORS, districtWhere, layerPath, layerWhere, popupSpec, sectorLabel, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
+import { EXTRA_SERVICES, LAYERS, SECTORS, districtWhere, layerPath, layerWhere, popupSpec, valuesWhere, sectorLabel, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
 import { toMapGeoJson } from '../data/foodBasket';
 import type { FlagshipSet } from '../data/flagships';
 import type { CoopSet } from '../data/cooperatives';
@@ -55,6 +55,8 @@ interface Props {
   cooperatives?: CoopSet | null;
   /** What each layer needs to filter to one district (names, located object ids). */
   whereCtx: WhereContext;
+  /** One layer's records narrowed to some values of a field (a mineral picked on the Mining tab). */
+  fieldFilter?: { layer: string; field: string; values: string[] } | null;
   /** Records per sector and per layer in the current scope, for the filter panel. */
   sectorCounts?: Partial<Record<SectorId, number>>;
   layerCounts?: Map<string, number>;
@@ -303,6 +305,7 @@ interface Hover {
 export default function EconomyMap({
   filter, onFilter, area, areaRings = null, onSelect, mode, foodBasket, flagships = null, cooperatives = null, whereCtx,
   sectorCounts = {}, layerCounts = new Map(), shownTotal = 0, scopeTotal = 0, scopeLabel = 'Rwanda', density = null, colorBy = 'category',
+  fieldFilter = null,
 }: Props) {
   // Fixed for the map's life: a category tab colours by layer, the overview by category.
   const byLayer = colorBy === 'layer';
@@ -630,12 +633,13 @@ export default function EconomyMap({
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
       if (!layer) continue;
-      layer.definitionExpression = def.source.kind === 'foodBasket' ? basketPointWhere(area) : layerWhere(def, area, whereCtx);
+      const where = def.source.kind === 'foodBasket' ? basketPointWhere(area) : layerWhere(def, area, whereCtx);
+      layer.definitionExpression = fieldFilter?.layer === def.key ? `(${where}) AND (${valuesWhere(fieldFilter.field, fieldFilter.values)})` : where;
     }
     if (basketOutlineRef.current) basketOutlineRef.current.definitionExpression = basketOutlineWhere(area);
     // A flagship place shows while the picked area holds it (a district-only place is not shown inside one sector).
     for (const l of flagshipAreas.current) l.definitionExpression = layerWhere(FLAGSHIP_DEF, area, whereCtx);
-  }, [area, foodBasket, flagships, cooperatives, whereCtx]);
+  }, [area, foodBasket, flagships, cooperatives, whereCtx, fieldFilter?.layer, fieldFilter?.field, fieldFilter?.values.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Theme and clustering: symbol colours and grouping (flagship stars are never grouped).
   useEffect(() => {

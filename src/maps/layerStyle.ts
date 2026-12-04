@@ -41,6 +41,11 @@ export function layerStyle(def: LayerDef, mode: Mode, byLayer: boolean): LayerSt
   const star = def.source.kind === 'flagship';
   if (!byLayer) return { color: base, shape: star ? 'star' : 'circle' };
   const i = LAYERS.filter((l) => l.sector === def.sector).indexOf(def);
-  const hues = [base, ...LAYER_HUES.filter((h) => !near(h, SECTOR_COLORS[def.sector].light))];
+  const hues = categoryHues(def.sector, mode);
   return { color: hues[i % hues.length], shape: star ? 'star' : SHAPES[i % SHAPES.length] };
+}
+
+/** A category's colour first, then the layer hues that stay clear of it: the colours of its sub-categories, in order. */
+export function categoryHues(sector: LayerDef['sector'], mode: Mode): string[] {
+  return [SECTOR_COLORS[sector][mode], ...LAYER_HUES.filter((h) => !near(h, SECTOR_COLORS[sector].light))];
 }

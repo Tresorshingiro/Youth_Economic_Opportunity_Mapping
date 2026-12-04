@@ -31,10 +31,10 @@ describe('aggregate', () => {
     expect(aggregate(STATS, ALL_CATEGORIES, null, DISTRICTS, new Set(['bralirwa'])).total).toBe(35);
   });
 
-  it('counts Bralirwa selling points under Industry when shown', () => {
+  it('counts Bralirwa selling points under Trade when shown', () => {
     const a = aggregate(STATS, ALL_CATEGORIES, null, DISTRICTS);
     expect(a.total).toBe(3535);
-    expect(a.bySector.find((s) => s.id === 'industry')?.count).toBe(3500);
+    expect(a.bySector.find((s) => s.id === 'trade')?.count).toBe(3500);
   });
 
   it('lists failed layers and keeps going', () => {

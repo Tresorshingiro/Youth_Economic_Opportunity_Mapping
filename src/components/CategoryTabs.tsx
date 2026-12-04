@@ -1,5 +1,5 @@
-import { AlertTriangle, Clock, LayoutGrid } from 'lucide-react';
-import { LAYERS, PENDING_SECTORS, SECTORS, type SectorId } from '../config/sectors';
+import { AlertTriangle, LayoutGrid } from 'lucide-react';
+import { LAYERS, SECTORS, type SectorId } from '../config/sectors';
 import { compact } from '../lib/format';
 import { SECTOR_COLORS, useTheme } from '../theme';
 
@@ -11,7 +11,7 @@ interface Props {
   onTab: (tab: SectorId | null) => void;
 }
 
-/** Overview plus one tab per category with data; the categories still waiting for data are noted at the end. */
+/** Overview plus one tab per category with data. */
 export default function CategoryTabs({ tab, counts, failed, onTab }: Props) {
   const { mode } = useTheme();
   const total = SECTORS.some((s) => counts[s.id] !== undefined) ? SECTORS.reduce((a, s) => a + (counts[s.id] ?? 0), 0) : undefined;
@@ -50,14 +50,6 @@ export default function CategoryTabs({ tab, counts, failed, onTab }: Props) {
         })}
       </div>
 
-      <span className="group relative mb-1.5 ml-1 inline-flex shrink-0 cursor-help items-center gap-1.5 whitespace-nowrap rounded-full border border-dashed border-line px-2.5 py-1 text-xs text-muted" tabIndex={0}>
-        <Clock size={12} aria-hidden />
-        {PENDING_SECTORS.length} categories · data pending
-        <span role="tooltip" className="pointer-events-none z-40 hidden whitespace-normal rounded-xl max-sm:fixed max-sm:inset-x-3 max-sm:bottom-3 sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-72 border border-line bg-card p-3 text-xs leading-relaxed text-ink2 shadow-card group-hover:block group-focus:block">
-          <b className="mb-1 block text-ink">Not yet published</b>
-          {PENDING_SECTORS.join(' · ')}
-        </span>
-      </span>
     </div>
   );
 }

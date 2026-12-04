@@ -31,16 +31,20 @@ function hbar(mode: Mode, names: string[], values: { value: number; color: strin
   };
 }
 
-export function sectorOption(bySector: EconomySummary['bySector'], mode: Mode): EChartsCoreOption {
+/** Mapped sites per category; with `clickable`, a bar opens its category's tab. */
+export function sectorOption(bySector: EconomySummary['bySector'], mode: Mode, clickable = false): EChartsCoreOption {
   const total = bySector.reduce((s, x) => s + x.count, 0);
+  const t = chartTheme(mode);
   return hbar(
     mode,
     bySector.map((s) => sectorLabel(s.id)),
     bySector.map((s) => ({
       value: s.count,
       color: sectorColor(s.id, mode),
-      tip: tipTitle(sectorLabel(s.id)) + tipRow(sectorColor(s.id, mode), 'Mapped', fmt(s.count)) + tipRow(sectorColor(s.id, mode), 'Share', pct(s.count, total)),
+      tip: tipTitle(sectorLabel(s.id)) + tipRow(sectorColor(s.id, mode), 'Mapped', fmt(s.count)) + tipRow(sectorColor(s.id, mode), 'Share', pct(s.count, total)) +
+        (clickable ? `<div style="color:${t.c.muted};margin-top:4px">Click to open ${escapeHtml(sectorLabel(s.id))}</div>` : ''),
     })),
+    { clickable },
   );
 }
 
@@ -61,7 +65,7 @@ export function districtRankingOption(top: EconomySummary['byDistrict'], active:
   const t = chartTheme(mode);
   return {
     animationDuration: 300,
-    grid: { left: 4, right: 16, top: 4, bottom: 4, containLabel: true },
+    grid: { left: 4, right: 48, top: 4, bottom: 4, containLabel: true },
     tooltip: {
       ...t.tooltip,
       trigger: 'axis',
@@ -83,7 +87,16 @@ export function districtRankingOption(top: EconomySummary['byDistrict'], active:
       cursor: 'pointer',
       itemStyle: { color: sectorColor(s, mode) },
       data: top.map((d) => ({ value: d.bySector[s] ?? 0, itemStyle: { opacity: selected === null || d.id === selected ? 1 : 0.4 } })),
-    })),
+    } as Record<string, unknown>)).concat([{
+      // An empty bar at the end of each stack, carrying the district's total as its label.
+      type: 'bar',
+      name: 'Total',
+      stack: 'sector',
+      silent: true,
+      barMaxWidth: 14,
+      data: top.map(() => 0),
+      label: { show: true, position: 'right', ...t.label, formatter: (p: { dataIndex: number }) => fmt(active.reduce((a, s) => a + (top[p.dataIndex]?.bySector[s] ?? 0), 0)) },
+    }]),
   };
 }
 

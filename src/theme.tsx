@@ -47,6 +47,7 @@ export const SECTOR_COLORS: Record<SectorId, { light: string; dark: string }> = 
   health: { light: '#0f766e', dark: '#2dd4bf' },
   education: { light: '#4f46e5', dark: '#818cf8' },
   partners: { light: '#db2777', dark: '#f472b6' },
+  projects: { light: '#475569', dark: '#94a3b8' },
 };
 
 const STORAGE_KEY = 'yeom-theme';

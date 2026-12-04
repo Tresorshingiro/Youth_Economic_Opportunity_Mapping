@@ -29,10 +29,10 @@ describe('EconomyFilterPanel', () => {
   it('lists every sector with its count, ticked when shown', async () => {
     await setup();
     const trade = screen.getByRole('checkbox', { name: /Trade & Commerce/ });
-    expect(trade).toHaveAttribute('aria-checked', 'true');
+    // Trade is partly on: Bralirwa selling points start hidden inside it.
+    expect(trade).toHaveAttribute('aria-checked', 'mixed');
     expect(screen.getByRole('checkbox', { name: /^Mining/ })).toHaveAttribute('aria-checked', 'true');
-    // Industry is partly on: Bralirwa selling points start hidden inside it.
-    expect(screen.getByRole('checkbox', { name: /Industry & Manufacturing/ })).toHaveAttribute('aria-checked', 'mixed');
+    expect(screen.getByRole('checkbox', { name: /Industry & Manufacturing/ })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByText('1.2k')).toBeInTheDocument();
     expect(screen.getByTitle('1,298 of 7,799 records shown')).toBeInTheDocument();
   });

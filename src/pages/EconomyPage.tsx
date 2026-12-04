@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import FloatingClear from '../components/FloatingClear';
-import { Info,MapPinned, PieChart, TrendingDown, TrendingUp, Users } from 'lucide-react';
+import { Database, Info, MapPinned, PieChart, TrendingDown, TrendingUp, Users } from 'lucide-react';
 import EChart from '../components/EChart';
 import CategoryTabs from '../components/CategoryTabs';
 import CategoryView from './CategoryView';
 import AreaPicker from '../components/AreaPicker';
 import { ChartCard, KpiCard } from '../components/Cards';
-import { coverageOption, cropsOption, industryOption, layerOption, sectorOption, districtRankingOption } from '../charts/economyCharts';
+import { coverageOption, cropsOption, layerOption, sectorOption, districtRankingOption } from '../charts/economyCharts';
 import { cellTarget, heatmapOption } from '../charts/gapCharts';
 import { LAYERS, SECTORS, layerPath, layerWhere, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
 import { PROVINCES, areaLabel, areaShortLabel, describeArea } from '../data/area';
@@ -82,12 +82,13 @@ export default function EconomyPage() {
 
   const chipCounts = useMemo(() => Object.fromEntries(allCategories.bySector.map((s) => [s.id, s.count])) as Partial<Record<SectorId, number>>, [allCategories]);
   const activeList = SECTORS.filter((s) => active.has(s.id)).map((s) => s.id);
-  const sectorOpt = useMemo(() => sectorOption(summary.bySector, mode), [summary.bySector, mode]);
+  const sectorOpt = useMemo(() => sectorOption(summary.bySector, mode, true), [summary.bySector, mode]);
+  // Data coverage is for checking the data, so it stays folded away until asked for.
+  const [showCoverage, setShowCoverage] = useState(false);
   const layerOpt = useMemo(() => layerOption(summary.byLayer, mode), [summary.byLayer, mode]);
   const highlightDistrict = districtCode;
   const topOpt = useMemo(() => districtRankingOption(ranking.byDistrict, activeList, highlightDistrict, mode), [ranking.byDistrict, activeList.join(), highlightDistrict, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const covOpt = useMemo(() => coverageOption(summary.coverage, area ? shortLabel : null, mode), [summary.coverage, area, shortLabel, mode]);
-  const indOpt = useMemo(() => industryOption(industries ?? [], mode), [industries, mode]);
   const basketHere = useMemo(() => basketInArea(foodBasket, area), [foodBasket, area]);
   const flagshipsHere = useMemo(() => flagshipsInArea(flagships?.sites ?? [], area), [flagships, area]);
   const flagshipsUnlocated = useMemo(() => (area ? [] : (flagships?.sites ?? []).filter((s) => located(s) === 'none')), [flagships, area]);
@@ -147,8 +148,13 @@ export default function EconomyPage() {
   const heatOpt = useMemo(() => heatmapOption(matrix, mode, districtCode), [matrix, mode, districtCode]);
   const openCell = (name: string) => {
     const t = cellTarget(name);
-    if (t) setTab(t.cat, t.district);
+    if (t) openFromChart(t.cat, t.district);
   };
+  // A chart further down opens a category: go back to the top, where its tab starts.
+  function openFromChart(cat: SectorId, district?: string) {
+    setTab(cat, district);
+    controlsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
   // The area, and on the overview the map's own category and layer choices, cleared from the floating pill.
   const customLayers = !tab && !isDefault(filter);
@@ -233,8 +239,9 @@ export default function EconomyPage() {
         </div>
 
         <div className="space-y-4">
-          <ChartCard title="Opportunities by category" subtitle={scopeLabel} loading={loading}>
-            <EChart option={sectorOpt} height={Math.max(120, summary.bySector.length * 30 + 10)} label={`Mapped opportunities by category, ${scopeLabel}`} />
+          <ChartCard title="Opportunities by category" subtitle={`${scopeLabel} · click a category to open it`} loading={loading}>
+            <EChart option={sectorOpt} height={Math.max(120, summary.bySector.length * 30 + 10)} label={`Mapped opportunities by category, ${scopeLabel}`}
+              onClick={(_, i) => { const id = summary.bySector[i]?.id; if (id) openFromChart(id); }} />
           </ChartCard>
 
           <ChartCard title="Opportunities per district"
@@ -246,15 +253,6 @@ export default function EconomyPage() {
             <EChart option={layerOpt} height={Math.max(140, summary.byLayer.length * 24 + 10)} label={`Mapped opportunities, ${scopeLabel}`} />
           </ChartCard>
 
-          {active.has('industry') && (
-            <ChartCard title="Food & beverage industries" subtitle={`By FDA category · ${scopeLabel}`} loading={industries === null}>
-              {industries && industries.length === 0 ? (
-                <p className="py-6 text-center text-sm text-muted">No FDA-registered industries mapped in {shortLabel}.</p>
-              ) : (
-                <EChart option={indOpt} height={230} label={`Food and beverage industries by category, ${scopeLabel}`} />
-              )}
-            </ChartCard>
-          )}
 
           {active.has('agriculture') && !hidden.has('food-basket') && foodBasket && (
             <ChartCard title="Food basket crops" subtitle={`Sites growing each crop, by season · ${scopeLabel}`}>
@@ -266,7 +264,7 @@ export default function EconomyPage() {
             </ChartCard>
           )}
 
-          {active.has('agriculture') && !hidden.has('flagships') && flagships && (
+          {active.has('projects') && !hidden.has('flagships') && flagships && (
             <ChartCard title="Youth agri flagship projects"
               subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel}${flagshipYouth ? ` · ${fmt(flagshipYouth)} youth members / jobs recorded` : ''}`}
               action={<span title="The flagship table has no coordinates: each site is shown on the map as the sector it names, or its whole district (dashed outline) when no sector is given. Sites with no district yet are listed but not mapped." className="text-muted"><Info size={15} aria-hidden /></span>}>
@@ -274,19 +272,29 @@ export default function EconomyPage() {
             </ChartCard>
           )}
 
-          <ChartCard title="Data coverage" subtitle="How many of the 30 districts each layer has records for" loading={loading}
-            action={<span title="Several layers were collected mainly in Kigali. A short bar means the layer is incomplete, not that an area lacks opportunities." className="text-muted"><Info size={15} aria-hidden /></span>}>
-            <EChart option={covOpt} height={Math.max(160, summary.coverage.length * 24 + 10)} label="Number of districts covered by each layer" />
+          <ChartCard title="Opportunities per 10,000 youth, by district and category"
+            subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · each box: the district's rate as a % of the highest district in that category · click a box to open it`}
+            loading={districtsLoading || statsLoading}
+            action={<span title="Each cell is the district's mapped sites per 10,000 youth for that category, shaded against the district with the most in the same category. Counts are what is mapped; low figures can mean the layer has not been collected there yet." className="text-muted"><Info size={15} aria-hidden /></span>}>
+            <EChart option={heatOpt} height={Math.max(260, matrix.rows.length * 24 + 90)} label="Opportunities per 10,000 youth, by district and category" onClick={openCell} />
           </ChartCard>
+
+          {showCoverage ? (
+            <ChartCard title="Data coverage" subtitle="How many of the 30 districts each layer has records for" loading={loading}
+              action={<div className="flex items-center gap-2">
+                <span title="Several layers were collected mainly in Kigali. A short bar means the layer is incomplete, not that an area lacks opportunities." className="text-muted"><Info size={15} aria-hidden /></span>
+                <button type="button" onClick={() => setShowCoverage(false)} className="tap rounded-md px-1.5 py-0.5 text-xs font-medium text-muted hover:bg-surface hover:text-ink">Hide</button>
+              </div>}>
+              <EChart option={covOpt} height={Math.max(160, summary.coverage.length * 24 + 10)} label="Number of districts covered by each layer" />
+            </ChartCard>
+          ) : (
+            <button type="button" onClick={() => setShowCoverage(true)} aria-expanded={false}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-line px-3 py-2.5 text-xs font-medium text-muted transition hover:border-accent hover:text-accent print:hidden">
+              <Database size={14} aria-hidden /> Show data coverage per layer
+            </button>
+          )}
         </div>
       </div>
-
-      <ChartCard title="Opportunities per 10,000 youth, by district and category"
-        subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · each category shaded on its own scale, darker for more · click a cell to open it`}
-        loading={districtsLoading || statsLoading}
-        action={<span title="Each cell is the district's mapped sites per 10,000 youth for that category, shaded against the district with the most in the same category. Counts are what is mapped; low figures can mean the layer has not been collected there yet." className="text-muted"><Info size={15} aria-hidden /></span>}>
-        <EChart option={heatOpt} height={Math.max(260, matrix.rows.length * 24 + 110)} label="Opportunities per 10,000 youth, by district and category" onClick={openCell} />
-      </ChartCard>
       </>)}
 
       <FloatingClear filters={activeFilters} onClear={clearFilters} watch={controlsRef} />

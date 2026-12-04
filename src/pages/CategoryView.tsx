@@ -5,10 +5,13 @@ import { ChartCard, KpiCard, ShareBar } from '../components/Cards';
 import Segmented from '../components/Segmented';
 import DistrictTable from '../components/DistrictTable';
 import FlagshipList from '../components/FlagshipList';
-import { breakdownOption, gapRankOption, GAP_COLOR } from '../charts/gapCharts';
-import { cropHectaresOption, cropsOption, fmtHa, foodBasketTreemapOption, industryOption } from '../charts/economyCharts';
+import { breakdownOption, gapRankOption, GAP_COLOR, layerStackOption, pairedDistrictOption } from '../charts/gapCharts';
+import type { ExtraColumn } from '../components/DistrictTable';
+import { fetchJobSeekers, type DistrictSeekers } from '../data/jobSeekers';
+import { fileName } from '../lib/exportImage';
+import { cropHectaresOption, fmtHa, foodBasketTreemapOption, industryOption } from '../charts/economyCharts';
 import { hectaresByDistrict, siteHa } from '../data/foodBasket';
-import { EXTRA_SERVICES, LAYERS, layerPath, layerWhere, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
+import { EXTRA_SERVICES, LAYERS, layerPath, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
 import { COFFEE_TREE_FIELDS, coffeeTreesFor, parseCoffeeTrees, type SectorTrees } from '../data/coffeeTrees';
 import { rankOption } from '../charts/districtCharts';
 import { areaLabel, areaShortLabel, PROVINCES, type Area } from '../data/area';
@@ -18,7 +21,8 @@ import { categoryCounts, districtRates, PER, MIN_COVERAGE } from '../data/gaps';
 import { defaultFilter, selectSector, type SectorFilter } from '../data/sectorFilter';
 import { flagshipsInArea, located, type FlagshipSet } from '../data/flagships';
 import { coopsInArea, summarizeCoops, type CoopSet } from '../data/cooperatives';
-import { SEX_COLORS } from '../charts/youthCharts';
+import { SEX_COLORS, donut } from '../charts/youthCharts';
+import { categoryHues, layerStyle } from '../maps/layerStyle';
 import type { District } from '../data/youth';
 import { basketInArea, type AreaData } from '../hooks/useArea';
 import { useCategoryDetail } from '../hooks/useCategoryDetail';
@@ -46,6 +50,12 @@ export interface CategoryViewProps {
 export const DATA_NOTE = 'Counts are what is mapped; low figures can mean the layer has not been collected there yet.';
 
 const PARKS_DEF = LAYERS.find((l) => l.key === 'industrial-parks')!;
+/** Categories showing sites per district beside sites per 10,000 youth (in place of the rate alone). */
+const PAIRED = new Set<SectorId>(['trade', 'mining', 'agriculture', 'finance', 'tourism']);
+/** Categories with a chart of sites per district stacked by sub-category. */
+const STACKED = new Set<SectorId>(['trade', 'agriculture', 'tourism']);
+/** Categories without the "What is mapped" list (the feedback asked for it gone; the pie and table say the same). */
+const NO_LAYER_LIST = new Set<SectorId>(['trade', 'industry', 'mining', 'agriculture', 'finance', 'tourism']);
 
 /**
  * One category, built around the Minister's question: where are its opportunities for young people? Every rate
@@ -107,17 +117,44 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
 
   const detail = useCategoryDetail(cat, area, whereCtx);
   const [parks, setParks] = useState<Record<string, unknown>[] | null>(null);
+  // Industrial parks and zones (a few areas): read all once, placed in their district by name.
   useEffect(() => {
-    if (cat !== 'industry') return;
+    if (cat !== 'industry' || parks) return;
     let live = true;
-    setParks(null);
-    queryAll(layerPath(PARKS_DEF), layerWhere(PARKS_DEF, area, whereCtx), 'name,detail_lu2,area_ha,district')
+    queryAll(layerPath(PARKS_DEF), '1=1', 'name,detail_lu2,area_ha,district')
       .then((r) => live && setParks(r))
       .catch((e) => live && !(e instanceof AuthExpiredError) && setParks([]));
     return () => {
       live = false;
     };
-  }, [cat, area, whereCtx]);
+  }, [cat, parks]);
+  const parkHa = useMemo(() => {
+    const idOf = new Map(districts.map((d) => [d.name.trim().toUpperCase(), d.id]));
+    const m = new Map<string, { n: number; ha: number }>();
+    for (const p of parks ?? []) {
+      const id = idOf.get(String(p.district ?? '').trim().toUpperCase());
+      if (!id) continue;
+      const e = m.get(id) ?? { n: 0, ha: 0 };
+      e.n += 1;
+      e.ha += Number(p.area_ha) || 0;
+      m.set(id, e);
+    }
+    return m;
+  }, [parks, districts]);
+
+  // Registered unemployed job seekers per district (village register), for Mining.
+  const [seekers, setSeekers] = useState<Map<string, DistrictSeekers> | null>(null);
+  const [seekersFailed, setSeekersFailed] = useState(false);
+  useEffect(() => {
+    if (cat !== 'mining' || seekers) return;
+    let live = true;
+    fetchJobSeekers()
+      .then((m) => live && setSeekers(m))
+      .catch((e) => live && !(e instanceof AuthExpiredError) && setSeekersFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [cat, seekers]);
 
   // Coffee trees per sector (2015): read once on the Agriculture tab, shown per district or, inside one, per sector.
   const [coffeeTrees, setCoffeeTrees] = useState<SectorTrees[] | null>(null);
@@ -137,6 +174,51 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     footnote: 'coffee tree census 2015',
   }) : {}), [trees, districtCode, mode]);
   const rankOpt = useMemo(() => gapRankOption(rows, districtCode, mode, color), [rows, districtCode, mode, color]);
+  // Sites per district beside sites per 10,000 youth, on one list of districts.
+  const paired = PAIRED.has(cat);
+  const pairedOpt = useMemo(() => (paired ? pairedDistrictOption(rows, districtCode, mode, color, { countName: cat === 'mining' ? 'Mining sites' : cat === 'finance' ? 'Bank branches' : 'Sites' }) : {}),
+    [paired, rows, districtCode, mode, color, cat]);
+  // Each sub-category's sites per district (layers that loaded and are counted).
+  const layerByDistrict = (key: string) => stats.find((s) => s.key === key && s.status === 'ok')?.byDistrict;
+  const stackOpt = useMemo(() => (STACKED.has(cat) ? layerStackOption(
+    scopeDistricts.map((d) => ({ id: d.id, name: d.name, province: d.province, byLayer: Object.fromEntries(counted.map((l) => [l.key, layerByDistrict(l.key)?.get(d.id) ?? 0])) })),
+    counted.map((l) => ({ key: l.key, title: l.title, color: layerStyle(l, mode, true).color })), districtCode, mode,
+  ) : {}), [cat, scopeDistricts, stats, districtCode, mode, counted.map((l) => l.key).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Industry: park area and food & beverage industries per district.
+  const parkHaOpt = useMemo(() => (cat === 'industry' ? rankOption(
+    scopeDistricts.filter((d) => (parkHa.get(d.id)?.ha ?? 0) > 0).map((d) => ({ id: d.id, name: d.name, province: d.province, value: parkHa.get(d.id)!.ha,
+      extra: [['Parks & zones', fmt(parkHa.get(d.id)!.n)]] as [string, string][] })),
+    districtCode, mode, { name: 'Park area', color, show: (v) => `${fmt(Math.round(v))} ha` },
+  ) : {}), [cat, scopeDistricts, parkHa, districtCode, mode, color]);
+  const parkDistricts = scopeDistricts.filter((d) => (parkHa.get(d.id)?.ha ?? 0) > 0).length;
+  const fdaDef = counted.find((l) => l.key === 'fda-industries');
+  const fdaOpt = useMemo(() => (cat === 'industry' && fdaDef ? rankOption(
+    scopeDistricts.map((d) => ({ id: d.id, name: d.name, province: d.province, value: layerByDistrict(fdaDef.key)?.get(d.id) ?? 0 })),
+    districtCode, mode, { name: 'Food & beverage industries', color: layerStyle(fdaDef, mode, true).color, show: (v) => fmt(v) },
+  ) : {}), [cat, fdaDef, scopeDistricts, stats, districtCode, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const basketDef = counted.find((l) => l.key === 'food-basket');
+  const basketCountOpt = useMemo(() => (cat === 'agriculture' && basketDef ? rankOption(
+    scopeDistricts.map((d) => ({ id: d.id, name: d.name, province: d.province, value: layerByDistrict(basketDef.key)?.get(d.id) ?? 0 })),
+    districtCode, mode, { name: 'Food basket sites', color: layerStyle(basketDef, mode, true).color, show: (v) => fmt(v) },
+  ) : {}), [cat, basketDef, scopeDistricts, stats, districtCode, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Job seekers in the picked area (a district's figure below district level).
+  const scopeIds = area ? area.districtIds : districts.map((d) => d.id);
+  const seekersHere = seekers ? scopeIds.reduce((a, id) => {
+    const s = seekers.get(id);
+    return s ? { youth: a.youth + s.sector.mining.youth, all: a.all + s.sector.mining.all, youthSeekers: a.youthSeekers + s.youth } : a;
+  }, { youth: 0, all: 0, youthSeekers: 0 }) : null;
+
+  // The district table: the sub-categories' sites when there are several, and the category's own figures.
+  const tableExtra: ExtraColumn[] = [
+    ...(counted.length > 1 ? counted.map((l) => ({ key: l.key, label: l.title, value: (id: string) => layerByDistrict(l.key)?.get(id) ?? 0 })) : []),
+    ...(cat === 'industry' ? [{ key: 'park-ha', label: 'Park area (ha)', value: (id: string) => (parks ? Math.round(parkHa.get(id)?.ha ?? 0) : null) }] : []),
+    ...(cat === 'mining' ? [
+      { key: 'seek-youth', label: 'Youth job seekers (mining)', value: (id: string) => seekers?.get(id)?.sector.mining.youth ?? null },
+      { key: 'seek-all', label: 'All-age job seekers (mining)', value: (id: string) => seekers?.get(id)?.sector.mining.all ?? null },
+    ] : []),
+  ];
   const pickDistrict = (id: string) => onPickArea(id === districtCode ? null : id);
   const pickByName = (name: string) => {
     const d = districts.find((x) => x.name === name);
@@ -151,15 +233,59 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
   );
   const basketHaNone = basketHa.filter((d) => d.ha <= 0);
   const treemapOpt = useMemo(() => foodBasketTreemapOption(basketHa, districtCode, mode), [basketHa, districtCode, mode]);
-  const flagshipsHere = useMemo(() => (cat === 'agriculture' ? flagshipsInArea(flagships?.sites ?? [], area) : []), [cat, flagships, area]);
-  const flagshipsUnlocated = cat === 'agriculture' && !area ? (flagships?.sites ?? []).filter((s) => located(s) === 'none') : [];
+  const flagshipsHere = useMemo(() => (cat === 'projects' ? flagshipsInArea(flagships?.sites ?? [], area) : []), [cat, flagships, area]);
+  const flagshipsUnlocated = cat === 'projects' && !area ? (flagships?.sites ?? []).filter((s) => located(s) === 'none') : [];
   const coopsHere = useMemo(
     () => (cat === 'agriculture' && cooperatives ? coopsInArea(cooperatives.coops, area, areaData.rings) : []),
     [cat, cooperatives, area, areaData.rings],
   );
   const coopSum = useMemo(() => summarizeCoops(coopsHere), [coopsHere]);
   const coopTop = useMemo(() => [...coopsHere].filter((c) => c.members !== null).sort((a, b) => b.members! - a.members!).slice(0, 5), [coopsHere]);
-  const healthRows = cat === 'health' ? counted.map((l) => ({ value: l.title, count: byLayer.get(l.key) ?? 0 })).sort((a, b) => b.count - a.count) : [];
+  // The first chart: the category's sub-categories (its layers) as shares of what is mapped here, in the map's
+  // colours. A category with one layer shows its own breakdown instead (minerals for mining), where it has one.
+  const single = counted.length < 2;
+  const subGroup = single ? detail.groups[0] : undefined;
+  const subSlices = useMemo(() => {
+    if (!single) {
+      return counted.map((l) => ({ name: l.title, value: byLayer.get(l.key) ?? 0, color: layerStyle(l, mode, true).color }))
+        .filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
+    }
+    const rows = subGroup?.rows.filter((r) => r.count > 0) ?? [];
+    const hues = categoryHues(cat, mode);
+    // Seven slices at most: the rest join "Other".
+    const top = rows.length > 7 ? rows.slice(0, 6) : rows;
+    const rest = rows.slice(top.length).reduce((a, r) => a + r.count, 0);
+    return [...top.map((r, i) => ({ name: r.value || 'Not recorded', value: r.count, color: hues[i % hues.length] })),
+      ...(rest ? [{ name: 'Other', value: rest, color: '#94a3b8' }] : [])];
+  }, [single, counted.map((l) => l.key).join(), byLayer, subGroup, cat, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A slice click shows that sub-category alone on the map; clicking it again shows them all. Layers are
+  // switched with the map's own filter; a breakdown value (a mineral) narrows its layer's records.
+  const [pickedValues, setPickedValues] = useState<{ name: string; values: string[] } | null>(null);
+  useEffect(() => setPickedValues(null), [area?.code]);
+  const shownLayers = counted.filter((l) => !filter.hidden.has(l.key));
+  const pickedSlice = single ? pickedValues?.name ?? null
+    : counted.length > 1 && shownLayers.length === 1 && filter.active.has(cat) ? shownLayers[0].title : null;
+  const pickSlice = (name: string) => {
+    if (name === pickedSlice) {
+      if (single) setPickedValues(null);
+      else setFilter(selectSector(defaultFilter(), cat));
+      return;
+    }
+    if (!single) {
+      const def = counted.find((l) => l.title === name);
+      if (def) setFilter({ active: new Set([cat]), hidden: new Set(layers.filter((l) => l.key !== def.key).map((l) => l.key)) });
+      return;
+    }
+    const rows = subGroup?.rows.filter((r) => r.count > 0) ?? [];
+    const shown = new Set(subSlices.map((d) => d.name));
+    const values = name === 'Other'
+      ? rows.filter((r) => !shown.has(r.value || 'Not recorded')).map((r) => r.value)
+      : [name === 'Not recorded' ? '' : name];
+    setPickedValues({ name, values });
+  };
+  const fieldFilter = single && subGroup && pickedValues ? { layer: subGroup.layer, field: subGroup.field, values: pickedValues.values } : null;
+  const subOpt = useMemo(() => donut(mode, subSlices, 'sites', pickedSlice), [subSlices, mode, pickedSlice]);
+  const showSub = !single || !!subGroup || detail.loading;
 
   return (
     <div className="space-y-4">
@@ -195,7 +321,8 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <div className="flex min-h-[440px] flex-col gap-2 sm:min-h-[500px] print:min-h-[420px]">
+        <div className="xl:sticky xl:top-20 xl:h-[calc(100vh-6.5rem)]">
+        <div className="flex h-full min-h-[440px] flex-col gap-2 sm:min-h-[500px] print:min-h-[420px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted">{view === 'districts'
               ? `Districts shaded by ${label.toLowerCase()} sites${measure === 'perYouth' ? ' per 10,000 youth' : ''}. Click a district to pick it.`
@@ -207,22 +334,113 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             <EconomyMap filter={filter} onFilter={setFilter} area={area} areaRings={areaData.rings} onSelect={onPickArea} mode={mode}
               foodBasket={foodBasket} flagships={flagships} cooperatives={cooperatives} whereCtx={whereCtx} sectorCounts={{ [cat]: sites }} layerCounts={byLayer}
               colorBy="layer"
-              shownTotal={sites} scopeTotal={sites} scopeLabel={scopeLabel} density={density} />
+              shownTotal={sites} scopeTotal={sites} scopeLabel={scopeLabel} density={density} fieldFilter={fieldFilter} />
           </div>
         </div>
+        </div>
 
-        <ChartCard title={`${label} per 10,000 youth, by district`}
-          subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'}, most first · click to pick`}
-          loading={loading}>
-          {anything ? (
-            <EChart option={rankOpt} height={Math.max(180, rated.length * 22 + 16)} label={`${label} sites per 10,000 youth by district`} onClick={pickByName} />
-          ) : (
-            <p className="py-8 text-center text-sm text-muted">Nothing mapped for {label} in {provinceName ?? 'Rwanda'} yet.</p>
-          )}
-        </ChartCard>
-      </div>
+        {/* Every chart in one column beside the map, which stays in view while they scroll. */}
+        <div className="min-w-0 space-y-4">
+        {cat === 'industry' && (
+          <ChartCard title={`${label} at a glance`} subtitle={`${scopeLabel} · click a figure to show it alone on the map`} loading={loading}>
+            <StatTiles items={counted.map((l) => ({
+              label: l.title,
+              value: fmt(byLayer.get(l.key) ?? 0),
+              sub: l.key === 'industrial-parks'
+                ? (parks ? `${fmt(Math.round(scopeIds.reduce((a, id) => a + (parkHa.get(id)?.ha ?? 0), 0)))} ha in all` : 'Area loading')
+                : 'Registered with the FDA',
+              color: layerStyle(l, mode, true).color,
+              active: pickedSlice === l.title,
+              onClick: () => pickSlice(l.title),
+            }))} />
+          </ChartCard>
+        )}
+        {cat === 'finance' && (
+          <ChartCard title={`${label} at a glance`} subtitle={scopeLabel} loading={loading}>
+            <StatTiles items={counted.map((l) => ({
+              label: l.title,
+              value: fmt(byLayer.get(l.key) ?? 0),
+              sub: areaRate !== null ? `${fmtDensity(areaRate)} per 10,000 youth` : 'Youth is known per district only',
+              color: layerStyle(l, mode, true).color,
+            }))} />
+          </ChartCard>
+        )}
+        {cat === 'mining' && (
+          <ChartCard title={`${label} at a glance`} subtitle={scopeLabel} loading={loading}
+            action={<span title="Job seekers: unemployed people registered in their village by MIFOTRA (Ministry of Public Service and Labour), by the sectors they seek work in. One person can name several sectors. Youth are 16–30." className="text-muted"><Info size={15} aria-hidden /></span>}>
+            <StatTiles items={[
+              { label: 'Mining sites', value: fmt(sites), sub: subSlices.length ? `${fmt(subGroup?.rows.filter((r) => r.count > 0).length ?? 0)} minerals recorded` : 'Mine register', color },
+              {
+                label: 'Youth job seekers in mining',
+                value: seekersHere ? fmt(seekersHere.youth) : seekersFailed ? '—' : '…',
+                sub: seekersHere ? `${pct(seekersHere.youth, seekersHere.youthSeekers)} of youth job seekers · ${fmt(seekersHere.all)} of all ages${area && area.level !== 'province' && area.level !== 'district' ? ' · whole district' : ''}`
+                  : seekersFailed ? 'Could not be loaded' : 'Loading',
+              },
+            ]} />
+          </ChartCard>
+        )}
+        {showSub && cat !== 'industry' && (
+          <ChartCard title={single ? subGroup?.title ?? `${label} by type` : `${label} by sub-category`}
+            subtitle={`Share of the ${fmt(subSlices.reduce((a, d) => a + d.value, 0))} sites mapped · ${scopeLabel} · click a slice to show it alone on the map`}
+            loading={single ? detail.loading : loading}
+            action={layers.some((l) => l.defaultHidden) ? (
+              <span title={`${layers.filter((l) => l.defaultHidden).map((l) => l.title).join(', ')} not counted, as in the rest of the figures.`} className="text-muted"><Info size={15} aria-hidden /></span>
+            ) : undefined}>
+            {subSlices.length ? (
+              <>
+                <EChart option={subOpt} height={Math.max(200, subSlices.length * 24 + 40)} label={`${label} sites mapped by sub-category, ${scopeLabel}`} onClick={pickSlice} />
+                <ul className="sr-only">{subSlices.map((d) => <li key={d.name}>{d.name}: {fmt(d.value)}</li>)}</ul>
+              </>
+            ) : <p className="py-6 text-center text-sm text-muted">Nothing mapped for {label} in {shortLabel}.</p>}
+          </ChartCard>
+        )}
+        {paired ? (
+          <ChartCard title={`${cat === 'mining' ? 'Mining sites' : cat === 'finance' ? 'Bank branches' : `${label} sites`} per district`}
+            subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · sites, and sites per 10,000 youth · most sites first · click to pick`}
+            loading={loading}>
+            {anything ? (
+              <EChart option={pairedOpt} height={Math.max(200, rows.length * 22 + 36)} label={`${label} sites and sites per 10,000 youth by district`} onClick={pickByName} />
+            ) : (
+              <p className="py-8 text-center text-sm text-muted">Nothing mapped for {label} in {provinceName ?? 'Rwanda'} yet.</p>
+            )}
+          </ChartCard>
+        ) : (
+          <ChartCard title={`${label} per 10,000 youth, by district`}
+            subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'}, most first · click to pick`}
+            loading={loading}>
+            {anything ? (
+              <EChart option={rankOpt} height={Math.max(180, rated.length * 22 + 16)} label={`${label} sites per 10,000 youth by district`} onClick={pickByName} />
+            ) : (
+              <p className="py-8 text-center text-sm text-muted">Nothing mapped for {label} in {provinceName ?? 'Rwanda'} yet.</p>
+            )}
+          </ChartCard>
+        )}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        {STACKED.has(cat) && anything && counted.length > 1 && (
+          <ChartCard title={`${label} sites per district, by type`}
+            subtitle={`${counted.map((l) => l.title).join(', ')} · ${provinceName ? `districts in ${provinceName}` : 'all 30 districts'}, most first · click to pick`}
+            loading={loading}>
+            <EChart option={stackOpt} height={Math.max(220, scopeDistricts.length * 22 + 44)} label={`${label} sites per district, stacked by type`} onClick={pickByName} />
+          </ChartCard>
+        )}
+
+        {cat === 'industry' && fdaDef && (
+          <ChartCard title="Food & beverage industries per district"
+            subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'}, most first · click to pick`} loading={loading}>
+            <EChart option={fdaOpt} height={Math.max(180, scopeDistricts.length * 22 + 16)} label="Food and beverage industries per district" onClick={pickByName} />
+          </ChartCard>
+        )}
+        {cat === 'industry' && (
+          <ChartCard title="Industrial park area per district"
+            subtitle={`Hectares of industrial parks and special economic zones · ${parkDistricts ? `the ${parkDistricts === 1 ? 'district' : `${parkDistricts} districts`} with one` : shortLabel} · click to pick`}
+            loading={parks === null}>
+            {parkDistricts ? (
+              <EChart option={parkHaOpt} height={Math.max(120, parkDistricts * 26 + 16)} label="Industrial park area per district, hectares" onClick={pickByName} />
+            ) : <p className="py-6 text-center text-sm text-muted">No industrial park mapped in {shortLabel}.</p>}
+          </ChartCard>
+        )}
+
+        {!NO_LAYER_LIST.has(cat) && (
         <ChartCard title="What is mapped" subtitle={`Layers in ${label} · ${scopeLabel}`} loading={loading}
           action={<span title={`Coverage: districts where the layer has at least one record. Under ${MIN_COVERAGE} of 30 means the layer was collected in a few places only.`} className="text-muted"><Info size={15} aria-hidden /></span>}>
           <ul className="divide-y divide-line/70">
@@ -249,8 +467,10 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             })}
           </ul>
         </ChartCard>
+        )}
 
-        {detail.groups.map((g) => (
+        {/* A breakdown already shown whole in the pie at the top is not repeated. */}
+        {detail.groups.filter((g) => !(g === subGroup && g.rows.length <= 7)).map((g) => (
           <ChartCard key={g.title} title={g.title} subtitle={scopeLabel} loading={detail.loading}>
             {g.rows.length ? (
               <>
@@ -262,11 +482,6 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
         ))}
         {detail.loading && !detail.groups.length && <ChartCard title="Breakdown" loading><span /></ChartCard>}
 
-        {cat === 'health' && (
-          <ChartCard title="Facilities by type" subtitle={scopeLabel} loading={loading}>
-            <EChart option={breakdownOption(healthRows, mode, color)} height={Math.max(120, healthRows.length * 28 + 10)} label={`Health facilities by type, ${scopeLabel}`} />
-          </ChartCard>
-        )}
 
         {cat === 'industry' && (
           <ChartCard title="Food & beverage industries" subtitle={`By FDA category · ${scopeLabel}`} loading={industries === null}>
@@ -275,31 +490,8 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
               : <EChart option={industryOption(industries ?? [], mode)} height={230} label={`Food and beverage industries by category, ${scopeLabel}`} />}
           </ChartCard>
         )}
-        {cat === 'industry' && (
-          <ChartCard title="Industrial parks & special economic zones" subtitle={scopeLabel} loading={parks === null}>
-            {parks && parks.length ? (
-              <ul className="divide-y divide-line/70 text-sm">
-                {parks.map((p, i) => (
-                  <li key={i} className="flex items-baseline justify-between gap-3 py-1.5">
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium text-ink">{String(p.name ?? 'Unnamed')}</span>
-                      <span className="text-[11px] text-muted">{[p.detail_lu2, p.district].filter(Boolean).map(String).join(' · ')}</span>
-                    </span>
-                    {Number(p.area_ha) > 0 && <span className="tabular shrink-0 text-xs text-ink2">{fmt(Math.round(Number(p.area_ha)))} ha</span>}
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="py-6 text-center text-sm text-muted">No industrial park mapped in {shortLabel}.</p>}
-          </ChartCard>
-        )}
 
-        {cat === 'agriculture' && foodBasket && (
-          <ChartCard title="Food basket crops" subtitle={`Sites growing each crop, by season · ${scopeLabel}`}>
-            {basketHere.length
-              ? <EChart option={cropsOption(basketHere, null, mode)} height={260} label={`Most common food basket crops by season, ${scopeLabel}`} />
-              : <p className="py-6 text-center text-sm text-muted">No food basket sites mapped in {shortLabel}.</p>}
-          </ChartCard>
-        )}
+
         {cat === 'agriculture' && foodBasket && (
           <ChartCard title="Food basket crops by area"
             subtitle={`Hectares of the sites growing each crop, by season · ${scopeLabel}${haHere ? ` · ${fmtHa(haHere)} in all` : ''}`}
@@ -309,8 +501,14 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
               : <p className="py-6 text-center text-sm text-muted">No food basket area recorded in {shortLabel}.</p>}
           </ChartCard>
         )}
+        {cat === 'agriculture' && basketDef && (
+          <ChartCard title="Food basket sites per district"
+            subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'}, most first · click to pick`} loading={loading}>
+            <EChart option={basketCountOpt} height={Math.max(180, scopeDistricts.length * 22 + 16)} label="Food basket sites per district" onClick={pickByName} />
+          </ChartCard>
+        )}
         {cat === 'agriculture' && foodBasket && (
-          <ChartCard title="Food basket area per district" className="lg:col-span-2"
+          <ChartCard title="Food basket area per district"
             subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · each box sized by its hectares, darker green for more · click to pick`}>
             {basketHa.length > basketHaNone.length ? (
               <EChart option={treemapOpt} height={provinceName ? 320 : 440} label="Food basket hectares per district" onClick={pickByName} />
@@ -325,7 +523,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
           </ChartCard>
         )}
         {cat === 'agriculture' && (
-          <ChartCard title={trees?.level === 'sector' ? `Coffee trees per sector · ${trees.place ?? ''}` : 'Coffee trees per district'} className="lg:col-span-2"
+          <ChartCard title={trees?.level === 'sector' ? `Coffee trees per sector · ${trees.place ?? ''}` : 'Coffee trees per district'}
             subtitle={trees ? `2015 count · ${fmt(Math.round(trees.total))} trees in ${trees.level === 'sector' ? trees.place : shortLabel}${trees.level === 'district' ? ' · click a bar to pick the district' : ''}` : 'Loading'}
             loading={coffeeTrees === null}
             action={<span title="Coffee trees counted per administrative sector in 2015. Context for the coffee washing stations: a figure per sector, not opportunity sites, so it is not counted in the totals above." className="text-muted"><Info size={15} aria-hidden /></span>}>
@@ -336,11 +534,11 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
           </ChartCard>
         )}
         {cat === 'agriculture' && cooperatives && (
-          <ChartCard title="Agriculture cooperatives" className="lg:col-span-2"
+          <ChartCard title="Agriculture cooperatives"
             subtitle={`${fmt(coopSum.count)} cooperatives · ${fmt(coopSum.members)} members · ${scopeLabel}`}
             action={<span title="From the agriculture cooperatives register (almost all livestock). Members are as recorded; in some rows men and women do not add up to the total, so the split uses men + women." className="text-muted"><Info size={15} aria-hidden /></span>}>
             {coopSum.count ? (
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 gap-5">
                 <div>
                   <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted">Cooperatives by activity</p>
                   <EChart option={breakdownOption(coopSum.byActivity, mode, color)} height={Math.max(120, coopSum.byActivity.length * 26 + 10)}
@@ -383,20 +581,47 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             ) : <p className="py-6 text-center text-sm text-muted">No agriculture cooperatives recorded in {shortLabel}.</p>}
           </ChartCard>
         )}
-        {cat === 'agriculture' && flagships && (
-          <ChartCard title="Youth agri flagship projects" className="lg:col-span-2"
+        {cat === 'projects' && flagships && (
+          <ChartCard title="Youth agri flagship projects"
             subtitle={`${fmt(flagshipsHere.length + flagshipsUnlocated.length)} sites · ${scopeLabel} · each site shown as the sector or district it names`}>
             <FlagshipList sites={flagshipsHere} unlocated={flagshipsUnlocated} onPickDistrict={(id) => pickDistrict(id)} />
           </ChartCard>
         )}
+
+        <ChartCard title="All districts compared" loading={loading}
+          subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · sites per 10,000 youth · click a column to sort, a row to pick`}>
+          <DistrictTable rows={rows} selected={districtCode} onPick={pickDistrict} extra={tableExtra}
+            csvName={fileName(`${label} by district ${provinceName ?? 'Rwanda'}`).replace(/\.png$/, '')} />
+        </ChartCard>
+        </div>
       </div>
 
-      <ChartCard title="All districts compared" loading={loading}
-        subtitle={`${provinceName ? `Districts in ${provinceName}` : 'All 30 districts'} · sites per 10,000 youth · click a column to sort, a row to pick`}>
-        <DistrictTable rows={rows} selected={districtCode} onPick={pickDistrict} />
-      </ChartCard>
-
       <p className="flex items-start gap-2 text-xs text-muted"><Info size={13} className="mt-px shrink-0" aria-hidden />{DATA_NOTE}</p>
+    </div>
+  );
+}
+
+/** Headline figures as tiles; a tile with `onClick` is a button (pressed while `active`). */
+function StatTiles({ items }: { items: { label: string; value: string; sub?: string; color?: string; active?: boolean; onClick?: () => void }[] }) {
+  return (
+    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+      {items.map((it) => {
+        const body = (
+          <>
+            <span className="flex items-center gap-1.5 text-xs font-medium text-muted">
+              {it.color && <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ background: it.color }} />}
+              {it.label}
+            </span>
+            <span className="tabular mt-1 block text-2xl font-semibold tracking-tight text-ink">{it.value}</span>
+            {it.sub && <span className="mt-0.5 block text-[11.5px] leading-snug text-muted">{it.sub}</span>}
+          </>
+        );
+        const base = 'block w-full rounded-lg border px-3 py-2.5 text-left';
+        return it.onClick ? (
+          <button key={it.label} type="button" onClick={it.onClick} aria-pressed={!!it.active}
+            className={`${base} transition ${it.active ? 'border-accent bg-accent-soft' : 'border-line bg-surface/60 hover:border-accent/60'}`}>{body}</button>
+        ) : <div key={it.label} className={`${base} border-line bg-surface/60`}>{body}</div>;
+      })}
     </div>
   );
 }

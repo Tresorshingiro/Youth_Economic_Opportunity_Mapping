@@ -15,9 +15,15 @@ describe('districtRankingOption', () => {
   ];
   it('has one series per active sector, in that sector colour', () => {
     const o = districtRankingOption(top, ['trade', 'finance'], null, 'light') as unknown as { series: Series[] };
-    expect(o.series.map((s) => s.name)).toEqual(['Trade & Commerce', 'Financial Services']);
+    expect(o.series.map((s) => s.name).slice(0, 2)).toEqual(['Trade & Commerce', 'Financial Services']);
     expect(o.series[0].itemStyle?.color).toBe(SECTOR_COLORS.trade.light);
     expect(o.series[1].itemStyle?.color).toBe(SECTOR_COLORS.finance.light);
+  });
+  it('labels each bar with its district total over the categories shown', () => {
+    const o = districtRankingOption(top, ['trade', 'finance'], null, 'light') as unknown as { series: (Series & { label: { formatter: (p: { dataIndex: number }) => string } })[] };
+    expect(o.series.map((s) => s.name)).toEqual(['Trade & Commerce', 'Financial Services', 'Total']);
+    const label = o.series[2].label.formatter;
+    expect([label({ dataIndex: 0 }), label({ dataIndex: 1 })]).toEqual(['30', '5']);
   });
 });
 

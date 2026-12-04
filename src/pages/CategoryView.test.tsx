@@ -5,9 +5,21 @@ import { ThemeProvider } from '../theme';
 import type { LayerStats } from '../data/economy';
 import type { Area } from '../data/area';
 
-vi.mock('../maps/EconomyMap', () => ({ default: (p: { density?: unknown }) => <div data-testid="map">{p.density ? 'districts view' : 'sites view'}</div> }));
-vi.mock('../components/EChart', () => ({ default: (p: { label: string }) => <div role="img" aria-label={p.label} /> }));
-vi.mock('../hooks/useCategoryDetail', () => ({ useCategoryDetail: () => ({ groups: [{ title: 'Mine sites by mineral', rows: [{ value: 'Coltan', count: 3 }] }], loading: false }) }));
+vi.mock('../maps/EconomyMap', () => ({ default: (p: { density?: unknown; filter: { hidden: Set<string> }; fieldFilter?: { values: string[] } | null }) => (
+  <div data-testid="map" data-hidden={[...p.filter.hidden].sort().join(',')} data-values={p.fieldFilter?.values.join(',') ?? ''}>{p.density ? 'districts view' : 'sites view'}</div>
+) }));
+/** A chart's click, as a button: it clicks the item named in `clickName`. */
+let clickName = '';
+vi.mock('../components/EChart', () => ({ default: (p: { label: string; onClick?: (name: string, i: number) => void }) => (
+  <div role="img" aria-label={p.label}>{p.onClick && <button type="button" aria-label={`Click ${p.label}`} onClick={() => p.onClick!(clickName, 0)} />}</div>
+) }));
+vi.mock('../data/jobSeekers', () => ({
+  fetchJobSeekers: () => Promise.resolve(new Map([
+    ['11', { all: 1000, youth: 400, youthFemale: 250, sector: { mining: { all: 30, youth: 12 }, trade: { all: 0, youth: 0 }, industry: { all: 0, youth: 0 }, agriculture: { all: 0, youth: 0 } } }],
+    ['12', { all: 2000, youth: 600, youthFemale: 300, sector: { mining: { all: 70, youth: 28 }, trade: { all: 0, youth: 0 }, industry: { all: 0, youth: 0 }, agriculture: { all: 0, youth: 0 } } }],
+  ])),
+}));
+vi.mock('../hooks/useCategoryDetail', () => ({ useCategoryDetail: () => ({ groups: [{ title: 'Mine sites by mineral', layer: 'mining-sites', field: 'commodity', rows: [{ value: 'Coltan', count: 3 }] }], loading: false }) }));
 
 const districts = [
   { id: '11', name: 'Nyarugenge', province: 'Kigali City', total: 100_000 },
@@ -31,7 +43,7 @@ function setup(over: Partial<CategoryViewProps> = {}) {
 describe('CategoryView', () => {
   it('shows the sites, the rate per 10,000 youth and the best and least served districts across Rwanda', () => {
     setup();
-    expect(screen.getByText('60')).toBeInTheDocument();
+    expect(screen.getAllByText('60').length).toBeGreaterThan(0);
     expect(screen.getByText(/^1(\.0)? per 10,000 youth/)).toBeInTheDocument();
     // Gisagara has no mine site recorded: one of four districts with none.
     expect(screen.getByText('1 of 4')).toBeInTheDocument();
@@ -40,7 +52,7 @@ describe('CategoryView', () => {
     expect(screen.getByTestId('map')).toHaveTextContent('sites view');
     fireEvent.click(screen.getByRole('radio', { name: 'Distribution' }));
     expect(screen.getByTestId('map')).toHaveTextContent('districts view');
-    expect(screen.getByText('Coltan')).toBeInTheDocument();
+    expect(screen.getByText('Coltan: 3')).toBeInTheDocument();
     expect(screen.getByText(/low figures can mean the layer has not been collected there yet/i)).toBeInTheDocument();
   });
 
@@ -57,7 +69,7 @@ describe('CategoryView', () => {
   it('shows counts but no rate below district level, where youth is not known', () => {
     const area: Area = { code: '1101', level: 'sector', names: { province: 'Kigali City', district: 'Nyarugenge', sector: 'Gitega' }, districtIds: ['11'] };
     setup({ area, areaData: { rings: null, counts: new Map([['mining-sites', 4]]), spatialIds: new Map(), loading: false } });
-    expect(screen.getByText('4')).toBeInTheDocument();
+    expect(screen.getAllByText('4').length).toBeGreaterThan(0);
     expect(screen.getByText(/youth is known per district only/i)).toBeInTheDocument();
   });
 
@@ -75,6 +87,97 @@ describe('CategoryView', () => {
     expect(screen.getByText('No area recorded: Gasabo, Gisagara.')).toBeInTheDocument();
   });
 
+  it('opens with a pie of the sub-categories, counted in the area', () => {
+    setup({ cat: 'health', stats: [
+      { key: 'health-centres', status: 'ok', byDistrict: new Map([['11', 8], ['12', 4]]) },
+      { key: 'hospitals', status: 'ok', byDistrict: new Map([['12', 2]]) },
+    ] });
+    const pie = screen.getByRole('img', { name: /health.* sites mapped by sub-category, rwanda/i });
+    // The first card in the chart column.
+    expect(pie.closest('section')!.querySelector('h3')).toHaveTextContent(/by sub-category/);
+    expect(screen.getByText(/share of the 14 sites mapped/i)).toBeInTheDocument();
+  });
+
+  it('shows a sub-category alone on the map when its slice is clicked, and all again on a second click', () => {
+    setup({ cat: 'health', stats: [
+      { key: 'health-centres', status: 'ok', byDistrict: new Map([['11', 8]]) },
+      { key: 'hospitals', status: 'ok', byDistrict: new Map([['12', 2]]) },
+    ] });
+    const map = screen.getByTestId('map');
+    expect(map.dataset.hidden).toBe('');
+    clickName = 'District hospitals';
+    fireEvent.click(screen.getByRole('button', { name: /click health.* by sub-category/i }));
+    expect(map.dataset.hidden).toBe('clinics,health-centres,health-posts');
+    fireEvent.click(screen.getByRole('button', { name: /click health.* by sub-category/i }));
+    expect(map.dataset.hidden).toBe('');
+  });
+
+  it('narrows the map to a mineral picked in the Mining pie', () => {
+    setup();
+    clickName = 'Coltan';
+    fireEvent.click(screen.getByRole('button', { name: /click mining.* by sub-category/i }));
+    expect(screen.getByTestId('map').dataset.values).toBe('Coltan');
+  });
+  it('shows a one-layer category broken down by its own field, without repeating the chart', () => {
+    setup();
+    expect(screen.getAllByText('Mine sites by mineral')).toHaveLength(1);
+    expect(screen.getByRole('img', { name: /mining sites mapped by sub-category/i })).toBeInTheDocument();
+  });
+  it('Mining: a card with sites and youth job seekers, sites beside the rate per district, and job seekers in the table', async () => {
+    setup();
+    expect(screen.getByText('Mining at a glance')).toBeInTheDocument();
+    // 12 + 28 youth job seekers seek work in mining, of 1,000 youth job seekers.
+    expect(await screen.findByText('40')).toBeInTheDocument();
+    expect(screen.getByText(/^4(\.0)?% of youth job seekers · 100 of all ages/)).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /mining sites and sites per 10,000 youth by district/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /youth job seekers \(mining\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /download csv/i })).toBeInTheDocument();
+    expect(screen.queryByText('What is mapped')).toBeNull();
+  });
+
+  it('Trade: sites beside the rate, stacked by type, and a column per type in the table', () => {
+    setup({ cat: 'trade', stats: [
+      { key: 'trade-centres', status: 'ok', byDistrict: new Map([['11', 5]]) },
+      { key: 'markets', status: 'ok', byDistrict: new Map([['11', 2], ['12', 3]]) },
+    ] });
+    expect(screen.getByRole('img', { name: /trade & commerce sites and sites per 10,000 youth/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /sites per district, stacked by type/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^markets/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^all sites/i })).toBeInTheDocument();
+    expect(screen.queryByText('What is mapped')).toBeNull();
+  });
+
+  it('Industry: figure tiles that filter the map, industries per district, and no layer list', () => {
+    setup({ cat: 'industry', stats: [
+      { key: 'industrial-parks', status: 'ok', byDistrict: new Map([['12', 1]]) },
+      { key: 'fda-industries', status: 'ok', byDistrict: new Map([['11', 7], ['12', 3]]) },
+    ] });
+    expect(screen.getByText('Industry & Manufacturing at a glance')).toBeInTheDocument();
+    expect(screen.queryByText('What is mapped')).toBeNull();
+    expect(screen.queryByText('Industrial parks & special economic zones')).toBeNull();
+    expect(screen.getByRole('img', { name: 'Food and beverage industries per district' })).toBeInTheDocument();
+    const tile = screen.getByRole('button', { name: /food & beverage industries \(fda\)\s*10/i });
+    fireEvent.click(tile);
+    expect(screen.getByTestId('map').dataset.hidden).toBe('industrial-parks');
+    expect(tile).toHaveAttribute('aria-pressed', 'true');
+  });
+  it('Finance: a bank branch card and branches beside the rate per district, without the layer list', () => {
+    setup({ cat: 'finance', stats: [{ key: 'banks', status: 'ok', byDistrict: new Map([['11', 12], ['12', 30]]) }] });
+    expect(screen.getByText('Financial Services at a glance')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /financial services sites and sites per 10,000 youth/i })).toBeInTheDocument();
+    expect(screen.queryByText('What is mapped')).toBeNull();
+  });
+
+  it('Tourism: a pie, sites beside the rate, sites stacked by type, and a column per type', () => {
+    setup({ cat: 'tourism', stats: [
+      { key: 'hotels', status: 'ok', byDistrict: new Map([['11', 5]]) },
+      { key: 'museums', status: 'ok', byDistrict: new Map([['12', 2]]) },
+    ] });
+    expect(screen.getByRole('img', { name: /tourism & hospitality sites mapped by sub-category/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /sites per district, stacked by type/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^museums/i })).toBeInTheDocument();
+    expect(screen.queryByText('What is mapped')).toBeNull();
+  });
   it('says so when nothing of the category is mapped', () => {
     setup({ stats: [{ key: 'mining-sites', status: 'ok', byDistrict: new Map() }] });
     expect(screen.getByText(/nothing mapped for mining/i)).toBeInTheDocument();

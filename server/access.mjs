@@ -21,7 +21,7 @@ const SERVER_PROXY_BASE = '/api/portal/srv';
  * everything else are a 403.
  */
 // Hosted services, plus Education_Facilities (published from a database, so outside Hosted/).
-const SERVICE = '\\/rest\\/services\\/(?:Hosted\\/(?:youth_district|Youth_Opportunities|FoodBasketSitesJoined|HealthPosts|HealthCenters|RW_Mining_Register_Admin|Rwanda_Village_to_Province_Administrative_Boundaries|District_Labour_Force_Indicators_2025|Rwanda_Districts_Population_From_NISR|agriculture_flagship_project|Agriculture_Cooperatives|Coffee_Washing_Stations|Tea_Factory|Coffee_trees_per_Sector|markets|Industrial_parks|population_characteristics|labor_force|economic_activity|education|neet|internet_ict|Youth_Centers)|Education_Facilities)\\/FeatureServer';
+const SERVICE = '\\/rest\\/services\\/(?:Hosted\\/(?:youth_district|Youth_Opportunities|FoodBasketSitesJoined|HealthPosts|HealthCenters|RW_Mining_Register_Admin|Rwanda_Village_to_Province_Administrative_Boundaries|District_Labour_Force_Indicators_2025|Rwanda_Districts_Population_From_NISR|agriculture_flagship_project|Agriculture_Cooperatives|Coffee_Washing_Stations|Tea_Factory|Village_Unemployed_Job_Seekers|Coffee_trees_per_Sector|markets|Industrial_parks|population_characteristics|labor_force|economic_activity|education|neet|internet_ict|Youth_Centers)|Education_Facilities)\\/FeatureServer';
 // Private clinics (2) and district hospitals (5) from the Detect_Mining analysis service; its other layers stay closed.
 const HEALTH_LAYERS = '\\/rest\\/services\\/Detect_Mining\\/FeatureServer\\/[25]';
 const META = new RegExp(`^(?:\\/rest\\/info|${SERVICE}(?:\\/layers|\\/\\d+)?|${HEALTH_LAYERS}|\\/rest\\/services\\/Detect_Mining\\/FeatureServer)\\/?$`);

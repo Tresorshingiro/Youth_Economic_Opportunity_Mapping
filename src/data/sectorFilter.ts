@@ -60,7 +60,7 @@ export function toggleLayer(f: SectorFilter, key: string): SectorFilter {
 export const isOnly = (f: SectorFilter, id: SectorId) => f.active.size === 1 && f.active.has(id);
 
 /**
- * A chip click: show this category alone (its layers as they start, so Bralirwa stays hidden inside Industry);
+ * A chip click: show this category alone (its layers as they start, so Bralirwa stays hidden inside Trade);
  * clicking the category already shown alone goes back to all categories.
  */
 export function selectSector(f: SectorFilter, id: SectorId): SectorFilter {

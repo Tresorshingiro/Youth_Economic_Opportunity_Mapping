@@ -5,6 +5,9 @@ import { AuthExpiredError, countByField } from '../lib/api';
 
 export interface DetailGroup {
   title: string;
+  /** The layer and field counted, so the map can show one value alone. */
+  layer: string;
+  field: string;
   rows: { value: string; count: number }[];
 }
 
@@ -12,9 +15,8 @@ export interface DetailGroup {
 const DETAIL: Partial<Record<SectorId, { layer: string; field: string; title: string; tidy?: (v: string) => string }[]>> = {
   mining: [
     { layer: 'mining-sites', field: 'commodity', title: 'Mine sites by mineral' },
-    { layer: 'mining-sites', field: 'mine_type', title: 'Mine sites by type of working' },
   ],
-  trade: [{ layer: 'trade-centres', field: 'tradecat', title: 'Trade centres by type' }],
+  trade: [{ layer: 'trade-centres', field: 'tradecat', title: 'Trade centres by type', tidy: tradeType }],
   agriculture: [{ layer: 'coffee-washing', field: 'status', title: 'Coffee washing stations by status', tidy: stationStatus }],
 };
 
@@ -24,6 +26,14 @@ export function stationStatus(v: string): string {
   if (s.includes('constru')) return 'Under construction';
   if (s.includes('nctional')) return 'Functional';
   if (!s || s === 'not recorded') return 'Not recorded';
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Trade centre type, spelt several ways ("With Market", "Withouth market"…): one spelling each. */
+export function tradeType(v: string): string {
+  const s = v.trim().toLowerCase().replace(/\s+/g, ' ').replace(/^withouth?\b/, 'without');
+  if (!s || s === 'not recorded') return 'Not recorded';
+  if (s === 'without') return 'Without market';
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
@@ -55,7 +65,7 @@ export function useCategoryDetail(cat: SectorId, area: Area | null, ctx: WhereCo
           if (e instanceof AuthExpiredError) throw e;
           return [];
         });
-        return { title: s.title, rows: tidyRows(rows, s.tidy) };
+        return { title: s.title, layer: s.layer, field: s.field, rows: tidyRows(rows, s.tidy) };
       }));
       cache.set(key, p);
       p.catch(() => cache.delete(key));

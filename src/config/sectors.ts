@@ -18,7 +18,8 @@ export type SectorId =
   | 'transport'
   | 'health'
   | 'education'
-  | 'partners';
+  | 'partners'
+  | 'projects';
 
 export interface PopupField {
   field: string;
@@ -69,6 +70,8 @@ export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
   { id: 'education', label: 'Skills & Education', defaultOn: true },
   { id: 'transport', label: 'Transport & Services', defaultOn: true },
   { id: 'partners', label: 'Development partners', defaultOn: true },
+  // Youth agriculture flagship projects, run under the Ministry of Youth and Arts.
+  { id: 'projects', label: 'On-going projects (MoYA)', defaultOn: true },
 ];
 
 /** Sectors in the Mini Youth Request sheet with no published layer yet. */
@@ -123,6 +126,8 @@ export const EXTRA_SERVICES = {
   boundaries: `${HOSTED}/Rwanda_Village_to_Province_Administrative_Boundaries/FeatureServer`,
   /** TVET schools (layer 2, filtered) and universities (layer 4); published outside Hosted/. */
   education: '/api/portal/srv/rest/services/Education_Facilities/FeatureServer',
+  /** Unemployed job seekers per village, all ages and youth, by sector sought (layer 9). */
+  jobSeekers: `${HOSTED}/Village_Unemployed_Job_Seekers/FeatureServer`,
 } as const;
 const OPPORTUNITIES = `${HOSTED}/Youth_Opportunities/FeatureServer`;
 
@@ -142,10 +147,11 @@ export const LAYERS: LayerDef[] = [
   { key: 'markets', sector: 'trade', title: 'Markets', source: svc(0, EXTRA_SERVICES.markets), nameField: 'market', districtJoin: 'point',
     popupFields: [{ field: 'admin1', label: 'Province' }, { field: 'admin2', label: 'District' }] },
   { key: 'petrol-stations', sector: 'trade', title: 'Petrol stations', source: svc(12), nameField: 'name', popupFields: WHERE },
-
-  // Industry & Manufacturing. Bralirwa selling points start hidden: 6,501 points would swamp the rest.
-  { key: 'bralirwa', sector: 'industry', title: 'Bralirwa selling points', source: svc(2), nameField: null, defaultHidden: true,
+  // Bralirwa selling points are shops, so they sit under Trade. They start hidden: 6,501 points would swamp the rest.
+  { key: 'bralirwa', sector: 'trade', title: 'Bralirwa selling points', source: svc(2), nameField: null, defaultHidden: true,
     popupFields: [...WHERE, { field: 'territory', label: 'Territory' }] },
+
+  // Industry & Manufacturing
   // Industrial parks and special economic zones: areas, tied to districts by name.
   { key: 'industrial-parks', sector: 'industry', title: 'Industrial parks & SEZs', source: svc(10, EXTRA_SERVICES.industrialParks), nameField: 'name',
     districtJoin: 'name', shape: 'polygon',
@@ -165,7 +171,7 @@ export const LAYERS: LayerDef[] = [
     ] },
   // Mining: registered mine sites (Rwanda Mining Board register). Known illegal, closed and abandoned sites are left out:
   // they are not opportunities. The company field is left out too (it can be a person's name).
-  { key: 'mining-sites', sector: 'mining', title: 'Mining sites (RMB register)', source: svc(1, EXTRA_SERVICES.mining), nameField: 'name',
+  { key: 'mining-sites', sector: 'mining', title: 'Mining sites', source: svc(1, EXTRA_SERVICES.mining), nameField: 'name',
     districtJoin: 'name', nameDepth: 'sector',
     baseWhere: "kind = 'RMB mine site' AND (status IS NULL OR status NOT IN ('Closed', 'Abandoned'))",
     popupFields: [
@@ -219,7 +225,7 @@ export const LAYERS: LayerDef[] = [
     ] },
   // Youth agriculture flagship sites: a table without coordinates, shown as the sector (or district) each site names.
   // One feature per place; the popup lists the sites in it.
-  { key: 'flagships', sector: 'agriculture', title: 'Youth agri flagship sites', source: { kind: 'flagship' }, nameField: 'title',
+  { key: 'flagships', sector: 'projects', title: 'Youth agri flagship sites', source: { kind: 'flagship' }, nameField: 'title',
     popupFields: [
       { field: 'place', label: 'Where' },
       { field: 'precision', label: 'Location' },
@@ -357,6 +363,14 @@ function sqlName(name: string | undefined): string | null {
 const idList = (ids: number[]) => (ids.length ? `objectid IN (${ids.map((n) => Math.trunc(Number(n))).join(',')})` : '1=0');
 
 /** SQL filter for one area (or all of Rwanda) that this particular layer can run. */
+/** Records whose `field` is one of `values` ('' for not recorded); field names are checked, values quoted. */
+export function valuesWhere(field: string, values: string[]): string {
+  if (!/^\w+$/.test(field)) throw new Error(`Invalid field: ${field}`);
+  const named = values.filter((v) => v !== '').map((v) => `'${v.replace(/'/g, "''")}'`);
+  const parts = [...(named.length ? [`${field} IN (${named.join(',')})`] : []), ...(values.includes('') ? [`(${field} IS NULL OR ${field} = '')`] : [])];
+  return parts.length ? parts.join(' OR ') : '1=0';
+}
+
 export function layerWhere(def: LayerDef, area: Area | null, ctx: WhereContext): string {
   const part = areaPart(def, area, ctx);
   if (!def.baseWhere) return part;

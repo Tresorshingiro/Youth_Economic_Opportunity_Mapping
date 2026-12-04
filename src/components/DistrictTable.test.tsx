@@ -35,4 +35,19 @@ describe('DistrictTable', () => {
     await userEvent.click(screen.getByRole('row', { name: /gisagara/i }));
     expect(onPick).toHaveBeenCalledWith('22');
   });
+
+  it('adds extra columns after the sites, sortable like the others', async () => {
+    const extra = [{ key: 'markets', label: 'Markets', value: (id: string) => ({ '11': 1, '12': 9, '22': 4 })[id] ?? 0 }];
+    render(<DistrictTable rows={rows} selected={null} onPick={vi.fn()} extra={extra} />);
+    expect(screen.getByRole('button', { name: /^all sites/i })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /^markets/i }));
+    expect(names()).toEqual(['Gasabo', 'Gisagara', 'Nyarugenge']);
+  });
+
+  it('offers the table as a CSV file when given a name', () => {
+    const { rerender } = render(<DistrictTable rows={rows} selected={null} onPick={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /download csv/i })).toBeNull();
+    rerender(<DistrictTable rows={rows} selected={null} onPick={vi.fn()} csvName="trade-by-district" />);
+    expect(screen.getByRole('button', { name: /download csv/i })).toBeInTheDocument();
+  });
 });
