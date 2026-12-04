@@ -42,7 +42,7 @@ function SiteChip({ site, extra, onPick }: { site: Flagship; extra: string | nul
       {extra && <span className="text-muted">· {extra}</span>}
     </>
   );
-  const base = 'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] leading-none';
+  const base = 'tap inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] leading-none';
   if (where === 'none' || !site.districtId) {
     return <span title={tip} className={`${base} border border-dashed border-line text-muted`}>{body}</span>;
   }

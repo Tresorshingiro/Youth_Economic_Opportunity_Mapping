@@ -73,7 +73,8 @@ export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
 
 /** Sectors in the Mini Youth Request sheet with no published layer yet. */
 export const PENDING_SECTORS = [
-  'Agriculture: wetlands, YAF',
+  'Agriculture: wetlands, YAF projects',
+  'Health: pharmacies, Isange One Stop Centres',
   'SACCOs & MFIs',
   'Skills & Education: other secondary schools, VTCs',
   'ICT & digital',
@@ -110,6 +111,10 @@ export const EXTRA_SERVICES = {
   cooperatives: `${HOSTED}/Agriculture_Cooperatives/FeatureServer`,
   /** Coffee washing stations (MINICOM / OCIR surveys); positions in the geometry only, some rows without a district. */
   coffee: `${HOSTED}/Coffee_Washing_Stations/FeatureServer`,
+  /** Tea factories (19 points): district to village names; its contact field is never requested. */
+  tea: `${HOSTED}/Tea_Factory/FeatureServer`,
+  /** Coffee trees per administrative sector, 2015 (416 sector outlines): a context figure, not opportunity sites. */
+  coffeeTrees: `${HOSTED}/Coffee_trees_per_Sector/FeatureServer`,
   /** Markets (320 points; coordinates rounded to 0.01°, province/district names only). */
   markets: `${HOSTED}/markets/FeatureServer`,
   /** Industrial parks and special economic zones (MINICOM): 11 outlines, layer 10, district names only. */
@@ -197,6 +202,10 @@ export const LAYERS: LayerDef[] = [
       ...WHERE,
       { field: 'cell', label: 'Cell' },
     ] },
+  // Tea factories: tied to districts by name (district down to village); contact_information is never requested.
+  { key: 'tea-factories', sector: 'agriculture', title: 'Tea factories', source: svc(0, EXTRA_SERVICES.tea), nameField: 'factory_name',
+    districtJoin: 'name', nameDepth: 'village',
+    popupFields: [{ field: 'creation_date', label: 'Founded' }, ...WHERE, { field: 'cell', label: 'Cell' }] },
   // Agriculture cooperatives: read once and cleaned in the browser (subtotal rows dropped, positions from x/y).
   { key: 'cooperatives', sector: 'agriculture', title: 'Agriculture cooperatives', source: { kind: 'cooperative' }, nameField: 'name',
     popupFields: [

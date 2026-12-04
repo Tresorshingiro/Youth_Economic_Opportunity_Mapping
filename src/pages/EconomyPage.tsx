@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import FloatingClear from '../components/FloatingClear';
 import { Info,MapPinned, PieChart, TrendingDown, TrendingUp, Users } from 'lucide-react';
 import EChart from '../components/EChart';
 import CategoryTabs from '../components/CategoryTabs';
@@ -34,6 +35,7 @@ export default function EconomyPage() {
   const [areaCode, setArea] = useAreaSelection();
   const [tab, setTab] = useCategoryTab();
   const [filter, setFilter] = useState<SectorFilter>(defaultFilter);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const { active, hidden } = filter;
   const [industries, setIndustries] = useState<{ category: unknown; employee: unknown }[] | null>(null);
 
@@ -148,6 +150,17 @@ export default function EconomyPage() {
     if (t) setTab(t.cat, t.district);
   };
 
+  // The area, and on the overview the map's own category and layer choices, cleared from the floating pill.
+  const customLayers = !tab && !isDefault(filter);
+  const activeFilters = [
+    areaCode ? (area ? shortLabel : 'Selected area') : null,
+    customLayers ? 'Categories on the map' : null,
+  ].filter((f): f is string => !!f);
+  const clearFilters = () => {
+    setArea(null);
+    if (customLayers) setFilter(defaultFilter());
+  };
+
   const pickByName = (name: string) => {
     const d = districts.find((x) => x.name === name);
     if (d) setArea(d.id === areaCode ? null : d.id);
@@ -155,7 +168,7 @@ export default function EconomyPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div ref={controlsRef} className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">Economic Opportunity Mapping</h1>
           <p className="mt-0.5 text-[13px] text-muted sm:text-sm">Existing economic activity by category, from province down to village.</p>
@@ -172,7 +185,7 @@ export default function EconomyPage() {
       {!active.has('agriculture') && (
         <p className="-mt-1 text-[12px] text-muted">
           Agriculture is left out of these figures: its sites are mostly rural farmland and would outweigh the other categories.{' '}
-          <button type="button" onClick={() => setTab('agriculture')} className="font-medium text-accent hover:underline">See its own tab</button>
+          <button type="button" onClick={() => setTab('agriculture')} className="tap font-medium text-accent hover:underline">See its own tab</button>
           {' '}or switch it on in the map legend.
         </p>
       )}
@@ -205,7 +218,7 @@ export default function EconomyPage() {
         )}
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div className="xl:sticky xl:top-20 xl:h-[calc(100vh-6.5rem)]">
           <div className="flex h-full min-h-[440px] flex-col gap-2 sm:min-h-[480px]">
             <p className="text-xs text-muted">{density
@@ -275,6 +288,8 @@ export default function EconomyPage() {
         <EChart option={heatOpt} height={Math.max(260, matrix.rows.length * 24 + 110)} label="Opportunities per 10,000 youth, by district and category" onClick={openCell} />
       </ChartCard>
       </>)}
+
+      <FloatingClear filters={activeFilters} onClear={clearFilters} watch={controlsRef} />
     </div>
   );
 }

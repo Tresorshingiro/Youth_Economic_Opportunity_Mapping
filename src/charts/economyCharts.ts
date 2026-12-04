@@ -268,7 +268,8 @@ export function foodBasketTreemapOption(rows: DistrictHectares[], selected: stri
       roam: false,
       nodeClick: false,
       breadcrumb: { show: false },
-      cursor: 'pointer',
+      // No `cursor` here: ECharts 5 then sets it on every box's content, and a box too small to have content (on
+      // phone-width cards) throws, which stops the treemap drawing.
       data,
       label: {
         show: true,

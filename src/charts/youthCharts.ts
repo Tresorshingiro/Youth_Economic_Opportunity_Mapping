@@ -189,7 +189,15 @@ export function educationOption(rows: EducationRow[], levels: readonly string[],
   };
 }
 
-function donut(mode: Mode, data: { name: string; value: number; color: string }[], center: string, highlight: string | null = null): EChartsCoreOption {
+export interface DonutOptions {
+  /** Centre figure and caption, in place of the total. */
+  centreText?: string;
+  centreSub?: string;
+  /** The values are already percentages: the tooltip shows only the share. */
+  percent?: boolean;
+}
+
+export function donut(mode: Mode, data: { name: string; value: number; color: string }[], center: string, highlight: string | null = null, opts: DonutOptions = {}): EChartsCoreOption {
   const t = chartTheme(mode);
   const total = data.reduce((s, d) => s + d.value, 0);
   // With a slice chosen, the centre shows its share and the other slices fade.
@@ -200,7 +208,9 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
       ...t.tooltip,
       trigger: 'item',
       formatter: (p: { name: string; value: number; color: string }) =>
-        tipTitle(p.name) + tipRow(p.color, center.charAt(0).toUpperCase() + center.slice(1), fmt(p.value)) + tipRow(p.color, 'Share', pct(p.value, total)),
+        tipTitle(p.name) + (opts.percent
+          ? tipRow(p.color, center.charAt(0).toUpperCase() + center.slice(1), `${p.value.toFixed(1)}%`)
+          : tipRow(p.color, center.charAt(0).toUpperCase() + center.slice(1), fmt(p.value)) + tipRow(p.color, 'Share', pct(p.value, total))),
     },
     // The legend starts to the right of the ring so labels never run into it.
     legend: { ...t.legend, orient: 'vertical', left: '52%', top: 'middle', itemGap: 8, formatter: (n: string) => {
@@ -208,8 +218,8 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
       return `${n}  ${d ? pct(d.value, total, 0) : ''}`;
     } },
     title: {
-      text: picked ? pct(picked.value, total, 0) : compact(total),
-      subtext: picked ? picked.name : center,
+      text: picked ? pct(picked.value, total, 0) : opts.centreText ?? compact(total),
+      subtext: picked ? picked.name : opts.centreSub ?? center,
       left: '25%',
       top: '39%',
       textAlign: 'center',
@@ -225,6 +235,15 @@ function donut(mode: Mode, data: { name: string; value: number; color: string }[
       itemStyle: { borderColor: t.c.card, borderWidth: 2, borderRadius: 4 },
       data: data.map((d) => ({ name: d.name, value: d.value, itemStyle: { color: d.color, opacity: picked && d !== picked ? 0.25 : 1 } })),
     }],
+    // Phone-width cards: a smaller ring further left, and long legend names wrap instead of running off the card.
+    media: [{
+      query: { maxWidth: 400 },
+      option: {
+        legend: { left: '46%', itemGap: 6, textStyle: { width: 130, overflow: 'break', lineHeight: 14 } },
+        title: { left: '22%' },
+        series: [{ center: ['22%', '50%'], radius: ['48%', '70%'] }],
+      },
+    }],
   };
 }
 
@@ -239,9 +258,66 @@ export function provinceOption(byProvince: { name: string; total: number }[], mo
     province === 'all' ? null : shortProvince(province));
 }
 
+/**
+ * A rate per province as a donut. Rates do not add up to a whole, so each slice is the number of youth the rate
+ * counts (unemployed or NEET youth), which do add up to Rwanda's total; the legend and tooltip give each
+ * province's rate. A chosen province is emphasised.
+ */
+export function provinceRateOption(
+  rows: { name: string; count: number; base: number }[],
+  mode: Mode,
+  province: string,
+  opts: { centreText: string; centreSub: string; countLabel: string; rateLabel: string; baseLabel: string },
+): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const names = rows.map((r) => shortProvince(r.name));
+  const others = names.filter((n) => !PROVINCE_ORDER.includes(n)).sort();
+  const colorOf = (n: string) => PROVINCE_COLORS[(PROVINCE_ORDER.includes(n) ? PROVINCE_ORDER.indexOf(n) : PROVINCE_ORDER.length + others.indexOf(n)) % PROVINCE_COLORS.length];
+  const rate = (r: { count: number; base: number }) => (r.base ? (r.count / r.base) * 100 : 0);
+  const byName = new Map(rows.map((r) => [shortProvince(r.name), r]));
+  const total = rows.reduce((a, r) => a + r.count, 0);
+  const base = donut(mode, rows.map((r) => ({ name: shortProvince(r.name), value: r.count, color: colorOf(shortProvince(r.name)) })), opts.countLabel,
+    province === 'all' ? null : shortProvince(province), { centreText: opts.centreText, centreSub: opts.centreSub }) as Record<string, unknown>;
+  const picked = province === 'all' ? null : byName.get(shortProvince(province));
+  return {
+    ...base,
+    // The centre keeps the rate (not the slice's share of the count) when a province is chosen.
+    title: { ...(base.title as object), text: picked ? `${rate(picked).toFixed(1)}%` : opts.centreText, subtext: picked ? shortProvince(picked.name) : opts.centreSub },
+    legend: {
+      ...(base.legend as object),
+      formatter: (n: string) => {
+        const r = byName.get(n);
+        return `${n}  ${r ? `${rate(r).toFixed(1)}%` : ''}`;
+      },
+    },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'item',
+      formatter: (p: { name: string; color: string }) => {
+        const r = byName.get(p.name);
+        if (!r) return tipTitle(p.name);
+        return tipTitle(p.name) + tipRow(p.color, opts.rateLabel, `${rate(r).toFixed(1)}%`) +
+          tipRow(p.color, opts.countLabel.charAt(0).toUpperCase() + opts.countLabel.slice(1), `${fmt(Math.round(r.count))} · ${pct(r.count, total)} of Rwanda's`) +
+          tipRow(t.c.muted, opts.baseLabel, fmt(Math.round(r.base)));
+      },
+    },
+  };
+}
+
 /** Youth per age group (for one sex, if the caption says so); a picked age group is emphasised. */
 export function ageOption(byAge: [number, number, number] | number[], mode: Mode, age: AgeFilter = 'all', caption = 'youth'): EChartsCoreOption {
   return donut(mode, AGE_GROUPS.map((g, i) => ({ name: g, value: byAge[i] ?? 0, color: AGE_COLORS[mode][i] })), caption, age === 'all' ? null : AGE_GROUPS[age]);
+}
+
+/**
+ * Highest level of education completed in one place (people per level, lowest first), as a donut in the teal
+ * ramp. The centre gives the share who completed upper secondary or more.
+ */
+export function educationMixOption(counts: number[], levels: readonly string[], mode: Mode): EChartsCoreOption {
+  const total = counts.reduce((a, b) => a + b, 0);
+  const upper = (counts[3] ?? 0) + (counts[4] ?? 0);
+  return donut(mode, levels.map((l, i) => ({ name: l, value: counts[i] ?? 0, color: EDUCATION_COLORS[mode][i] })), 'people', null,
+    { centreText: total ? pct(upper, total, 0) : '—', centreSub: 'upper sec. +' });
 }
 
 /** Both sexes side by side per age group, kept for comparison; the age group and sex not picked fade. */

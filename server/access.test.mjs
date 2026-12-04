@@ -125,13 +125,19 @@ describe('proxy', () => {
     expect(stub.calls.some((c) => c.url.pathname.includes('/Hosted/Other'))).toBe(false);
   });
 
-  it('no longer forwards the six national youth statistics tables (the Youth page dropped them)', async () => {
+  it('forwards the youth statistics tables and the youth centres behind the Youth page tabs', async () => {
     const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
-    for (const s of ['population_characteristics', 'labor_force', 'economic_activity', 'education', 'neet', 'internet_ict']) {
-      const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${s}/FeatureServer/0/query?where=1%3D1&f=json`, headers: { cookie } }));
-      expect(res.statusCode, s).toBe(403);
+    for (const s of ['population_characteristics/FeatureServer/0', 'labor_force/FeatureServer/0', 'economic_activity/FeatureServer/0', 'education/FeatureServer/0', 'neet/FeatureServer/0', 'internet_ict/FeatureServer/0', 'Youth_Centers/FeatureServer/0', 'Youth_Centers/FeatureServer/1']) {
+      const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${s}/query?where=1%3D1&f=json`, headers: { cookie } }));
+      expect(res.statusCode, s).toBe(200);
     }
+  });
+  it('does not open a service whose name only starts like an allowed one', async () => {
+    const mw = createAccessMiddleware(portalStub());
+    const cookie = await signIn(mw);
+    const { res } = await call(mw, fakeReq({ url: '/api/portal/srv/rest/services/Hosted/education_private/FeatureServer/0/query?f=json', headers: { cookie } }));
+    expect(res.statusCode).toBe(403);
   });
   it('rejects path traversal out of the allowlist', async () => {
     const mw = createAccessMiddleware(portalStub());
@@ -294,7 +300,7 @@ describe('food basket, health and mining services', () => {
   it('forwards queries to the agriculture flagship table, the coffee washing stations, the markets and the industrial parks', async () => {
     const mw = createAccessMiddleware(portalStub());
     const cookie = await signIn(mw);
-    for (const path of ['agriculture_flagship_project/FeatureServer/29', 'Agriculture_Cooperatives/FeatureServer/0','Coffee_Washing_Stations/FeatureServer/0', 'markets/FeatureServer/0', 'Industrial_parks/FeatureServer/10']) {
+    for (const path of ['agriculture_flagship_project/FeatureServer/29', 'Agriculture_Cooperatives/FeatureServer/0','Coffee_Washing_Stations/FeatureServer/0', 'Tea_Factory/FeatureServer/0', 'Coffee_trees_per_Sector/FeatureServer/0', 'markets/FeatureServer/0', 'Industrial_parks/FeatureServer/10']) {
       const { res } = await call(mw, fakeReq({ url: `/api/portal/srv/rest/services/Hosted/${path}/query?where=1%3D1&f=json`, headers: { cookie } }));
       expect(res.statusCode, path).toBe(200);
     }

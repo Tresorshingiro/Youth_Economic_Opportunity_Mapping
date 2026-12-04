@@ -9,7 +9,7 @@ const NEVER_DISPLAY = [
   // FDA Industries
   'representative', 'contact_email', 'contact_phone', 'tel_no', 'name_of_owner', 'registration_certificate_no', 'position',
   // Food basket / general
-  'contact_name', 'phone', 'respondent_name', 'username', 'creator', 'editor', 'created_user', 'last_edited_user', 'globalid',
+  'contact_name', 'contact_information', 'phone', 'respondent_name', 'username', 'creator', 'editor', 'created_user', 'last_edited_user', 'globalid',
   // Mining register (a licence holder can be a person)
   'owner', 'company',
 ];

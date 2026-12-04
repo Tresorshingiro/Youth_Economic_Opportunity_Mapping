@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageMixOption, ageOption, ageSexOption, districtRankOption, neetRankOption, provinceOption } from './youthCharts';
+import { ageMixOption, ageOption, ageSexOption, districtRankOption, educationMixOption, neetRankOption, provinceOption, provinceRateOption } from './youthCharts';
 import { provinceGroups, type District } from '../data/youth';
 
 const make = (i: number): District => ({
@@ -79,6 +79,11 @@ describe('ageOption / provinceOption', () => {
   it('ageOption has three slices', () => {
     const o = ageOption([10, 20, 30], 'light') as unknown as { series: { data: unknown[] }[] };
     expect(o.series[0].data).toHaveLength(3);
+  });
+  it('educationMixOption has one slice per level and leads with upper secondary or more', () => {
+    const o = educationMixOption([10, 40, 30, 15, 5], ['None', 'Primary', 'Lower', 'Upper', 'University'], 'light') as unknown as { title: { text: string }; series: { data: unknown[] }[] };
+    expect(o.series[0].data).toHaveLength(5);
+    expect(o.title.text).toBe('20%');
   });
   it('provinceOption has one slice per province', () => {
     const o = provinceOption([{ name: 'A', total: 2 }, { name: 'B', total: 1 }], 'light') as unknown as { series: { data: unknown[] }[] };
@@ -184,5 +189,21 @@ describe('the age and sex filter reaches the population charts', () => {
     expect(o.yAxis.data).toEqual(['A', 'B']);
     expect(o.series.map((s) => (s.data[1] as Bar).value)).toEqual([5, 5, 5]);
     expect(o.series.map((s) => (s.data[0] as Bar).itemStyle.opacity)).toEqual([0.2, 0.2, 1]);
+  });
+});
+
+describe('provinceRateOption', () => {
+  const rows = [{ name: 'Kigali City', count: 30, base: 100 }, { name: 'Eastern Province', count: 10, base: 200 }];
+  const opts = { centreText: '13.3%', centreSub: 'NEET rate', countLabel: 'NEET youth', rateLabel: 'NEET rate', baseLabel: 'Youth' };
+  it('sizes slices by the count and gives each province its rate in the legend', () => {
+    const o = provinceRateOption(rows, 'light', 'all', opts) as { series: { data: { name: string; value: number }[] }[]; legend: { formatter: (n: string) => string }; title: { text: string } };
+    expect(o.series[0].data.map((d) => [d.name, d.value])).toEqual([['Kigali', 30], ['Eastern', 10]]);
+    expect(o.legend.formatter('Kigali')).toBe('Kigali  30.0%');
+    expect(o.legend.formatter('Eastern')).toBe('Eastern  5.0%');
+    expect(o.title.text).toBe('13.3%');
+  });
+  it('puts the chosen province rate in the centre', () => {
+    const o = provinceRateOption(rows, 'light', 'Eastern Province', opts) as { title: { text: string; subtext: string } };
+    expect(o.title).toMatchObject({ text: '5.0%', subtext: 'Eastern' });
   });
 });

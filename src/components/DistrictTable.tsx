@@ -36,7 +36,7 @@ export default function DistrictTable({ rows, selected, onPick }: {
     return (
       <th key={c.key} scope="col" aria-sort={on ? (sort.desc ? 'descending' : 'ascending') : 'none'} className={`px-2.5 py-2 font-semibold ${c.num ? 'text-right' : 'text-left'}`}>
         <button type="button" onClick={() => setSort({ col: c.key, desc: on ? !sort.desc : c.num })}
-          className={`inline-flex items-center gap-1 uppercase tracking-[0.06em] hover:text-ink ${on ? 'text-ink' : ''}`}>
+          className={`tap inline-flex items-center gap-1 uppercase tracking-[0.06em] hover:text-ink ${on ? 'text-ink' : ''}`}>
           {c.label}
           {on && (sort.desc ? <ArrowDown size={11} aria-hidden /> : <ArrowUp size={11} aria-hidden />)}
         </button>

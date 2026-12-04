@@ -8,7 +8,9 @@ import FlagshipList from '../components/FlagshipList';
 import { breakdownOption, gapRankOption, GAP_COLOR } from '../charts/gapCharts';
 import { cropHectaresOption, cropsOption, fmtHa, foodBasketTreemapOption, industryOption } from '../charts/economyCharts';
 import { hectaresByDistrict, siteHa } from '../data/foodBasket';
-import { LAYERS, layerPath, layerWhere, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
+import { EXTRA_SERVICES, LAYERS, layerPath, layerWhere, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
+import { COFFEE_TREE_FIELDS, coffeeTreesFor, parseCoffeeTrees, type SectorTrees } from '../data/coffeeTrees';
+import { rankOption } from '../charts/districtCharts';
 import { areaLabel, areaShortLabel, PROVINCES, type Area } from '../data/area';
 import type { LayerStats } from '../data/economy';
 import { densityValues, fmtDensity, type DensityMeasure } from '../data/density';
@@ -117,6 +119,23 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     };
   }, [cat, area, whereCtx]);
 
+  // Coffee trees per sector (2015): read once on the Agriculture tab, shown per district or, inside one, per sector.
+  const [coffeeTrees, setCoffeeTrees] = useState<SectorTrees[] | null>(null);
+  useEffect(() => {
+    if (cat !== 'agriculture' || coffeeTrees) return;
+    let live = true;
+    queryAll(`${EXTRA_SERVICES.coffeeTrees}/0`, '1=1', COFFEE_TREE_FIELDS)
+      .then((r) => live && setCoffeeTrees(parseCoffeeTrees(r)))
+      .catch((e) => live && !(e instanceof AuthExpiredError) && setCoffeeTrees([]));
+    return () => {
+      live = false;
+    };
+  }, [cat, coffeeTrees]);
+  const trees = useMemo(() => (coffeeTrees ? coffeeTreesFor(coffeeTrees, area, districts) : null), [coffeeTrees, area, districts]);
+  const treesOpt = useMemo(() => (trees ? rankOption(trees.rows, trees.level === 'sector' ? trees.picked : districtCode, mode, {
+    name: 'Coffee trees (2015)', color: '#92400e', show: (v) => fmt(Math.round(v)), axis: (v) => (v >= 1e6 ? `${v / 1e6}M` : v >= 1e3 ? `${v / 1e3}k` : String(v)),
+    footnote: 'coffee tree census 2015',
+  }) : {}), [trees, districtCode, mode]);
   const rankOpt = useMemo(() => gapRankOption(rows, districtCode, mode, color), [rows, districtCode, mode, color]);
   const pickDistrict = (id: string) => onPickArea(id === districtCode ? null : id);
   const pickByName = (name: string) => {
@@ -175,7 +194,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
           title={`The ${rankWithin.replace('districts', 'district')} with the fewest sites per young person. ${DATA_NOTE}`} />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <div className="flex min-h-[440px] flex-col gap-2 sm:min-h-[500px] print:min-h-[420px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted">{view === 'districts'
@@ -203,7 +222,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
         </ChartCard>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ChartCard title="What is mapped" subtitle={`Layers in ${label} · ${scopeLabel}`} loading={loading}
           action={<span title={`Coverage: districts where the layer has at least one record. Under ${MIN_COVERAGE} of 30 means the layer was collected in a few places only.`} className="text-muted"><Info size={15} aria-hidden /></span>}>
           <ul className="divide-y divide-line/70">
@@ -305,12 +324,23 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             )}
           </ChartCard>
         )}
+        {cat === 'agriculture' && (
+          <ChartCard title={trees?.level === 'sector' ? `Coffee trees per sector · ${trees.place ?? ''}` : 'Coffee trees per district'} className="lg:col-span-2"
+            subtitle={trees ? `2015 count · ${fmt(Math.round(trees.total))} trees in ${trees.level === 'sector' ? trees.place : shortLabel}${trees.level === 'district' ? ' · click a bar to pick the district' : ''}` : 'Loading'}
+            loading={coffeeTrees === null}
+            action={<span title="Coffee trees counted per administrative sector in 2015. Context for the coffee washing stations: a figure per sector, not opportunity sites, so it is not counted in the totals above." className="text-muted"><Info size={15} aria-hidden /></span>}>
+            {trees && trees.rows.length ? (
+              <EChart option={treesOpt} height={Math.max(200, trees.rows.length * 22 + 16)} label={`Coffee trees in 2015 per ${trees.level}`}
+                onClick={trees.level === 'district' ? pickByName : undefined} />
+            ) : <p className="py-6 text-center text-sm text-muted">No coffee trees recorded in {shortLabel}.</p>}
+          </ChartCard>
+        )}
         {cat === 'agriculture' && cooperatives && (
           <ChartCard title="Agriculture cooperatives" className="lg:col-span-2"
             subtitle={`${fmt(coopSum.count)} cooperatives · ${fmt(coopSum.members)} members · ${scopeLabel}`}
             action={<span title="From the agriculture cooperatives register (almost all livestock). Members are as recorded; in some rows men and women do not add up to the total, so the split uses men + women." className="text-muted"><Info size={15} aria-hidden /></span>}>
             {coopSum.count ? (
-              <div className="grid gap-5 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
                 <div>
                   <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-muted">Cooperatives by activity</p>
                   <EChart option={breakdownOption(coopSum.byActivity, mode, color)} height={Math.max(120, coopSum.byActivity.length * 26 + 10)}

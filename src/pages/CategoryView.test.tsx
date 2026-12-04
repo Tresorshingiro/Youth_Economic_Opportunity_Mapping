@@ -48,7 +48,7 @@ describe('CategoryView', () => {
     const area: Area = { code: '22', level: 'district', names: { province: 'Southern', district: 'Gisagara' }, districtIds: ['22'] };
     setup({ area });
     // Ranked within its province: Nyanza first, Gisagara second.
-    const card = screen.getByText(/rank per 10,000 youth/i).parentElement!;
+    const card = screen.getByText(/rank per 10,000 youth/i).closest('div')!;
     expect(within(card).getByText('2 of 2')).toBeInTheDocument();
     expect(screen.queryByText(/rwanda's rate|compared with rwanda|vs rwanda|×/i)).toBeNull();
     expect(screen.getByTestId('map')).toHaveTextContent('sites view');

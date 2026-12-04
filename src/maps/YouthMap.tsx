@@ -38,9 +38,44 @@ interface Props {
   sex?: SexFilter;
   /** NISR youth rates, for the hover card's youth unemployment. */
   indicators?: Map<string, YouthIndicators>;
+  /** Any other figure per district (a tab's indicator): shades the map in place of `metric`. */
+  custom?: CustomMetric;
 }
 
 export type YouthMetric = 'youth' | 'neet';
+
+export type ValueKind = 'pct' | 'int' | 'dec1' | 'money';
+
+export interface CustomMetric {
+  /** District id -> value; districts without one show as "no data". */
+  values: Map<string, number>;
+  /** Legend title, e.g. "Youth unemployment rate per district". */
+  title: string;
+  /** Row name in the hover card, e.g. "Youth unemployment". */
+  label: string;
+  kind: ValueKind;
+  ramp: { light: readonly string[]; dark: readonly string[] };
+  /** A line under the legend (the source, or "province figure"). */
+  note?: string;
+}
+
+/** Sequential ramps for the tab maps, light to dark (dark mode: dark to light). */
+export const RAMPS = {
+  amber: { light: ['#fde68a', '#fbbf24', '#f59e0b', '#d97706', '#92400e'], dark: ['#78350f', '#b45309', '#d97706', '#f59e0b', '#fcd34d'] },
+  teal: { light: ['#99f6e4', '#2dd4bf', '#14b8a6', '#0f766e', '#134e4a'], dark: ['#134e4a', '#0f766e', '#14b8a6', '#2dd4bf', '#99f6e4'] },
+  violet: { light: ['#ddd6fe', '#c4b5fd', '#a78bfa', '#7c3aed', '#4c1d95'], dark: ['#4c1d95', '#6d28d9', '#8b5cf6', '#a78bfa', '#ddd6fe'] },
+  cyan: { light: ['#a5f3fc', '#67e8f9', '#22d3ee', '#0891b2', '#164e63'], dark: ['#164e63', '#0e7490', '#06b6d4', '#22d3ee', '#a5f3fc'] },
+  green: { light: ['#bbf7d0', '#86efac', '#4ade80', '#16a34a', '#14532d'], dark: ['#14532d', '#15803d', '#22c55e', '#4ade80', '#bbf7d0'] },
+  blue: { light: ['#bfdbfe', '#93c5fd', '#60a5fa', '#2563eb', '#1e3a8a'], dark: ['#1e3a8a', '#1d4ed8', '#3b82f6', '#60a5fa', '#bfdbfe'] },
+} as const;
+
+/** A value as the map shows it. */
+export function formatValue(v: number, kind: ValueKind): string {
+  if (kind === 'pct') return `${v.toFixed(1)}%`;
+  if (kind === 'dec1') return v.toFixed(1);
+  if (kind === 'money') return `${fmt(v)} RWF`;
+  return fmt(v);
+}
 
 const NO_LABOUR = new Map<string, DistrictLabour>();
 
@@ -60,10 +95,10 @@ const YOUTH_RAMP = {
 } as const;
 
 /** District name, and the value it is shaded by, on each district. */
-function districtLabels(values: Map<string, number>, isRate: boolean) {
+function districtLabels(values: Map<string, number>, kind: ValueKind) {
   const dict = JSON.stringify(JSON.stringify(Object.fromEntries(values)));
   // '#,##0.0', not '0.0': Arcade keeps only as many integer digits as the pattern has, so '0.0' turned 35.5 into 5.5.
-  const shown = isRate ? "Text(v, '#,##0.0') + '%'" : "Text(v, '#,###')";
+  const shown = kind === 'pct' ? "Text(v, '#,##0.0') + '%'" : kind === 'dec1' ? "Text(v, '#,##0.0')" : "Text(v, '#,###')";
   return [{
     labelExpressionInfo: {
       expression: `var d = Dictionary(${dict}); var k = $feature.district_id; ` +
@@ -108,7 +143,7 @@ export function provinceWhere(province: string, districts: District[]): string {
 }
 
 export default function YouthMap({
-  districts, selected, province, onSelect, mode, metric = 'youth', labour = NO_LABOUR, age = 'all', sex = 'all', indicators,
+  districts, selected, province, onSelect, mode, metric = 'youth', labour = NO_LABOUR, age = 'all', sex = 'all', indicators, custom,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   /** The map's whole box: what the expand button shows full screen. */
@@ -129,6 +164,10 @@ export default function YouthMap({
   // Classes span the districts on show (the province picked), so its differences stay visible.
   const shown = useMemo(() => (province === 'all' ? districts : districts.filter((d) => d.province === province)), [districts, province]);
   const values = useMemo(() => {
+    if (custom) {
+      const ids = new Set(shown.map((d) => d.id));
+      return new Map([...custom.values].filter(([id, v]) => ids.has(id) && Number.isFinite(v)));
+    }
     if (showNeet) {
       return new Map(shown.flatMap((d) => {
         // With a sex picked: how many NEET young women (or men) live there; otherwise the NEET rate.
@@ -137,10 +176,10 @@ export default function YouthMap({
       }));
     }
     return new Map(shown.map((d) => [d.id, groupCount(d, age, sex)]));
-  }, [showNeet, neetCounts, shown, labour, age, sex]);
+  }, [custom, showNeet, neetCounts, shown, labour, age, sex]);
   const { renderer, edges, colors } = useMemo(
-    () => classRenderer(values, showNeet ? NEET_RAMP[mode] : YOUTH_RAMP[mode], mode),
-    [values, showNeet, mode],
+    () => classRenderer(values, custom ? custom.ramp[mode] : showNeet ? NEET_RAMP[mode] : YOUTH_RAMP[mode], mode),
+    [values, custom, showNeet, mode],
   );
   const group = groupLabel(age, sex);
 
@@ -206,14 +245,15 @@ export default function YouthMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const isRate = showNeet && !neetCounts;
+  const isRate = custom ? custom.kind === 'pct' : showNeet && !neetCounts;
+  const kind: ValueKind = custom ? custom.kind : isRate ? 'pct' : 'int';
   // Colours and labels change together: both come from the same values.
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer) return;
     layer.renderer = renderer;
-    layer.labelingInfo = districtLabels(values, isRate) as unknown as typeof layer.labelingInfo;
-  }, [renderer, values, isRate]);
+    layer.labelingInfo = districtLabels(values, kind) as unknown as typeof layer.labelingInfo;
+  }, [renderer, values, kind]);
 
   // A picked district keeps its colour; the rest of the province fades to grey, so the map shows the pick.
   useEffect(() => {
@@ -270,7 +310,8 @@ export default function YouthMap({
 
   const selectedDistrict = selected ? byId.get(selected) : undefined;
   const selectedRaw = selected ? values.get(selected) : undefined;
-  const selectedValue = selectedRaw === undefined ? 'no data' : isRate ? `${selectedRaw.toFixed(1)}%` : fmt(selectedRaw);
+  const selectedValue = selectedRaw === undefined ? 'no data' : formatValue(selectedRaw, kind);
+  const hoveredCustom = hover && custom ? values.get(hover.id) : undefined;
   const neetWho = sex === 'female' ? 'NEET young women' : 'NEET young men';
   const hovered = hover ? byId.get(hover.id) : undefined;
   const hoveredLabour = hover ? labour.get(hover.id) : undefined;
@@ -292,7 +333,13 @@ export default function YouthMap({
           <p className="text-sm font-semibold text-ink">{hovered.name}</p>
           <p className="text-muted">{hovered.province}</p>
           <div className="tabular mt-1.5 space-y-0.5 text-ink2">
-            {!showNeet && (age !== 'all' || sex !== 'all') && (
+            {custom && (
+              <p className="flex justify-between gap-4 text-accent-strong">
+                <span>{custom.label}</span>
+                <b>{hoveredCustom === undefined ? 'no data' : formatValue(hoveredCustom, custom.kind)}</b>
+              </p>
+            )}
+            {!custom && !showNeet && (age !== 'all' || sex !== 'all') && (
               <p className="flex justify-between gap-4 text-accent-strong">
                 <span>{group}</span>
                 <b>{fmt(groupCount(hovered, age, sex))} · {pct(groupCount(hovered, age, sex), hovered.total)}</b>
@@ -328,12 +375,13 @@ export default function YouthMap({
       )}
 
       <MapLegend
-        title={neetCounts ? `${neetWho} per district` : showNeet ? 'Youth NEET rate per district' : `${group} per district`}
-        items={rampItems(colors, edges, isRate ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : compact)}
+        title={custom ? custom.title : neetCounts ? `${neetWho} per district` : showNeet ? 'Youth NEET rate per district' : `${group} per district`}
+        items={rampItems(colors, edges, isRate ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : kind === 'dec1' ? (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)) : compact)}
         note={[
           selectedDistrict ? `${selectedDistrict.name}: ${selectedValue}` : '',
-          `Equal steps of ${isRate ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : compact(edges[1] - edges[0])}`,
+          `Equal steps of ${isRate ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : kind === 'dec1' ? (edges[1] - edges[0]).toFixed(1) : compact(edges[1] - edges[0])}`,
           province === 'all' ? '' : `${province} only`,
+          custom?.note ?? '',
         ].filter(Boolean).join(' · ')}
       />
     </div>

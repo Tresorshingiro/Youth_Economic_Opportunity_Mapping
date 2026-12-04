@@ -17,16 +17,17 @@ export function KpiCard({ label, value, sub, accent = false, loading = false, ic
   return (
     <div title={title} className={`relative flex flex-col overflow-hidden rounded-xl border border-line bg-card px-3 py-3 shadow-card sm:px-4 sm:py-3.5 ${accent ? 'pt-[13px] sm:pt-[15px]' : ''}`}>
       {accent && <span aria-hidden className="absolute inset-x-0 top-0 h-[3px] bg-accent" />}
-      <p className="flex items-center gap-1.5 truncate text-[10px] font-semibold uppercase tracking-[0.06em] text-muted sm:text-[11px] sm:tracking-[0.08em]">
+      <p className="flex min-w-0 items-start gap-1.5 text-[10px] leading-snug font-semibold uppercase tracking-[0.06em] text-muted sm:text-[11px] sm:tracking-[0.08em]">
         {icon && <span aria-hidden className="shrink-0 text-accent">{icon}</span>}
-        {label}
+        {/* Phones: up to two lines, so a long label is read whole; wider cards keep one line. */}
+        <span className="line-clamp-2 min-w-0 sm:truncate">{label}</span>
       </p>
       {loading ? (
         <div className="skeleton mt-2 h-7 w-24" />
       ) : (
         <p className={`tabular mt-1 truncate text-[21px] font-semibold sm:text-[26px] leading-tight tracking-tight ${accent ? 'text-accent-strong' : 'text-ink'}`}>{value}</p>
       )}
-      {sub && !loading && <p className="tabular mt-0.5 line-clamp-2 text-[11px] text-muted sm:truncate sm:text-xs">{sub}</p>}
+      {sub && !loading && <p className="tabular mt-0.5 line-clamp-3 text-[11px] text-muted sm:truncate sm:text-xs">{sub}</p>}
       {footer && !loading && <div className="mt-auto pt-2.5">{footer}</div>}
     </div>
   );
@@ -95,7 +96,7 @@ export function FilterPill({ label, onClear }: { label: string; onClear: () => v
     <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft py-1 pl-3 pr-1 text-sm font-medium text-accent-strong">
       Filtered: {label}
       <button type="button" onClick={onClear} aria-label={`Clear filter ${label}`}
-        className="grid h-5 w-5 place-items-center rounded-full transition hover:bg-accent hover:text-on-accent">
+        className="tap grid h-5 w-5 place-items-center rounded-full transition hover:bg-accent hover:text-on-accent">
         <X size={12} aria-hidden />
       </button>
     </span>
