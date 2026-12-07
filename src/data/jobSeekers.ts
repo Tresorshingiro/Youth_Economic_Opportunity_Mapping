@@ -1,4 +1,4 @@
-import { EXTRA_SERVICES } from '../config/sectors';
+import { EXTRA_SERVICES, type SectorId } from '../config/sectors';
 import { arcgisJson } from '../lib/api';
 
 /**
@@ -8,14 +8,43 @@ import { arcgisJson } from '../lib/api';
  */
 export const JOB_SEEKERS_LAYER = `${EXTRA_SERVICES.jobSeekers}/9`;
 
-/** The sector fields of the layer, all ages; the youth table's field is the same name with `youth_` in front (cut to 31 characters). */
+/**
+ * The register's sector matched to each opportunity category, by the category's id: the field for all ages; the
+ * youth field is the same name with `youth_` in front (cut to 31 characters). Financial services, development
+ * partners and on-going projects have no matching sector in the register.
+ */
 export const SEEKER_SECTORS = {
   mining: 'mining_and_quarrying',
   trade: 'trade__commerce_',
   industry: 'manufacturing__industry_',
   agriculture: 'agriculture_and_livestock',
-} as const;
+  tourism: 'accommodation__hospitality_',
+  transport: 'transport_of_people_and_goods',
+  health: 'health',
+  education: 'education',
+} as const satisfies Partial<Record<SectorId, string>>;
 export type SeekerSector = keyof typeof SEEKER_SECTORS;
+
+/** Each sector as the register names it, in lower case, for titles ("Youth job seekers in trade (commerce)"). */
+export const SEEKER_LABELS: Record<SeekerSector, string> = {
+  mining: 'mining and quarrying',
+  trade: 'trade (commerce)',
+  industry: 'manufacturing (industry)',
+  agriculture: 'agriculture and livestock',
+  tourism: 'accommodation (hospitality)',
+  transport: 'transport of people and goods',
+  health: 'health',
+  education: 'education',
+};
+
+/** A short name for table columns ("Youth job seekers (trade)"). */
+export const SEEKER_SHORT: Record<SeekerSector, string> = {
+  mining: 'mining', trade: 'trade', industry: 'manufacturing', agriculture: 'agriculture',
+  tourism: 'hospitality', transport: 'transport', health: 'health', education: 'education',
+};
+
+/** The register sector matched to a category, or null when the register has none. */
+export const seekerSectorOf = (cat: SectorId): SeekerSector | null => (cat in SEEKER_SECTORS ? (cat as SeekerSector) : null);
 
 const youthField = (f: string) => `youth_${f}`.slice(0, 31);
 

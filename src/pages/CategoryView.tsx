@@ -7,14 +7,14 @@ import DistrictTable from '../components/DistrictTable';
 import FlagshipList from '../components/FlagshipList';
 import { breakdownOption, layerStackOption, pairedDistrictOption } from '../charts/gapCharts';
 import type { ExtraColumn } from '../components/DistrictTable';
-import { fetchJobSeekers, type DistrictSeekers } from '../data/jobSeekers';
+import { SEEKER_LABELS, SEEKER_SHORT, fetchJobSeekers, seekerSectorOf, type DistrictSeekers } from '../data/jobSeekers';
 import { GOV_PROJECT_FIELDS, byMinistry, parseGovProjects, projectsInArea, type GovProject } from '../data/govProjects';
 import { fileName } from '../lib/exportImage';
 import { cropHectaresOption, fmtHa, foodBasketTreemapOption, industryOption } from '../charts/economyCharts';
 import { hectaresByDistrict, siteHa } from '../data/foodBasket';
 import { EXTRA_SERVICES, LAYERS, layerPath, sectorLabel, type SectorId, type WhereContext } from '../config/sectors';
 import { COFFEE_TREE_FIELDS, coffeeTreesFor, parseCoffeeTrees, type SectorTrees } from '../data/coffeeTrees';
-import { rankOption } from '../charts/districtCharts';
+import { mirrorOption, rankOption } from '../charts/districtCharts';
 import { areaLabel, areaShortLabel, PROVINCES, type Area } from '../data/area';
 import type { LayerStats } from '../data/economy';
 import { densityValues, fmtDensity, type DensityMeasure } from '../data/density';
@@ -163,11 +163,12 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     'projects', projectPick?.kind === 'ministry' ? projectPick.value : null), [ministries, mode, projectPick]);
   const [projectQuery, setProjectQuery] = useState('');
 
-  // Registered unemployed job seekers per district (village register), for Mining.
+  // Registered unemployed job seekers per district (village register), for the categories the register has a sector for.
+  const seekerKey = seekerSectorOf(cat);
   const [seekers, setSeekers] = useState<Map<string, DistrictSeekers> | null>(null);
   const [seekersFailed, setSeekersFailed] = useState(false);
   useEffect(() => {
-    if (cat !== 'mining' || seekers) return;
+    if (!seekerKey || seekers) return;
     let live = true;
     fetchJobSeekers()
       .then((m) => live && setSeekers(m))
@@ -175,7 +176,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
     return () => {
       live = false;
     };
-  }, [cat, seekers]);
+  }, [seekerKey, seekers]);
 
   // Coffee trees per sector (2015): read once on the Agriculture tab, shown per district or, inside one, per sector.
   const [coffeeTrees, setCoffeeTrees] = useState<SectorTrees[] | null>(null);
@@ -225,18 +226,40 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
 
   // Job seekers in the picked area (a district's figure below district level).
   const scopeIds = area ? area.districtIds : districts.map((d) => d.id);
-  const seekersHere = seekers ? scopeIds.reduce((a, id) => {
+  const seekerOf = (id: string) => (seekerKey ? seekers?.get(id)?.sector[seekerKey] : undefined);
+  const seekersHere = seekers && seekerKey ? scopeIds.reduce((a, id) => {
     const s = seekers.get(id);
-    return s ? { youth: a.youth + s.sector.mining.youth, all: a.all + s.sector.mining.all, youthSeekers: a.youthSeekers + s.youth } : a;
+    const own = seekerOf(id);
+    return s ? { youth: a.youth + (own?.youth ?? 0), all: a.all + (own?.all ?? 0), youthSeekers: a.youthSeekers + s.youth } : a;
   }, { youth: 0, all: 0, youthSeekers: 0 }) : null;
+  const seekersWholeDistrict = !!area && area.level !== 'province' && area.level !== 'district';
+  // Youth job seekers naming this category's sector, per district, beside the sites mapped there.
+  const seekerRows = seekers && seekerKey ? scopeDistricts.flatMap((d) => {
+    const s = seekers.get(d.id);
+    const own = seekerOf(d.id);
+    if (!s || !own) return [];
+    return [{
+      id: d.id, name: d.name, province: d.province, left: own.youth, right: counts.get(d.id) ?? 0,
+      extra: [
+        ['All-age job seekers', fmt(own.all)],
+        ['Share of the district\'s youth job seekers', pct(own.youth, s.youth)],
+      ] as [string, string][],
+    }];
+  }) : [];
+  // Mirror bars: job seekers grow left, the category's sites grow right, each on its own scale.
+  const seekerOpt = useMemo(() => (seekerKey && seekerRows.length ? mirrorOption(seekerRows, districtCode, mode, {
+    left: { name: 'Youth job seekers', color: '#0f766e' },
+    right: { name: `${label} sites`, color },
+    footnote: 'job seekers: village register (MIFOTRA)',
+  }) : {}), [seekers, seekerKey, scopeDistricts, districtCode, mode, counts, color, label]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The district table: the sub-categories' sites when there are several, and the category's own figures.
   const tableExtra: ExtraColumn[] = [
     ...(counted.length > 1 ? counted.map((l) => ({ key: l.key, label: l.title, value: (id: string) => layerByDistrict(l.key)?.get(id) ?? 0 })) : []),
     ...(cat === 'industry' ? [{ key: 'park-ha', label: 'Park area (ha)', value: (id: string) => (parks ? Math.round(parkHa.get(id)?.ha ?? 0) : null) }] : []),
-    ...(cat === 'mining' ? [
-      { key: 'seek-youth', label: 'Youth job seekers (mining)', value: (id: string) => seekers?.get(id)?.sector.mining.youth ?? null },
-      { key: 'seek-all', label: 'All-age job seekers (mining)', value: (id: string) => seekers?.get(id)?.sector.mining.all ?? null },
+    ...(seekerKey ? [
+      { key: 'seek-youth', label: `Youth job seekers (${SEEKER_SHORT[seekerKey]})`, value: (id: string) => seekerOf(id)?.youth ?? null },
+      { key: 'seek-all', label: `All-age job seekers (${SEEKER_SHORT[seekerKey]})`, value: (id: string) => seekerOf(id)?.all ?? null },
     ] : []),
   ];
   const pickDistrict = (id: string) => onPickArea(id === districtCode ? null : id);
@@ -394,7 +417,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
               {
                 label: 'Youth job seekers in mining',
                 value: seekersHere ? fmt(seekersHere.youth) : seekersFailed ? '—' : '…',
-                sub: seekersHere ? `${pct(seekersHere.youth, seekersHere.youthSeekers)} of youth job seekers · ${fmt(seekersHere.all)} of all ages${area && area.level !== 'province' && area.level !== 'district' ? ' · whole district' : ''}`
+                sub: seekersHere ? `${pct(seekersHere.youth, seekersHere.youthSeekers)} of youth job seekers · ${fmt(seekersHere.all)} of all ages${seekersWholeDistrict ? ' · whole district' : ''}`
                   : seekersFailed ? 'Could not be loaded' : 'Loading',
               },
             ]} />
@@ -448,6 +471,21 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
               <p className="py-8 text-center text-sm text-muted">Nothing mapped for {label} in {provinceName ?? 'Rwanda'} yet.</p>
             )}
           </ChartCard>
+
+        {seekerKey && (
+          <ChartCard title={`Youth job seekers in ${SEEKER_LABELS[seekerKey]} vs ${label} sites, per district`}
+            subtitle={seekersHere
+              ? `${fmt(seekersHere.youth)} youth job seekers · ${pct(seekersHere.youth, seekersHere.youthSeekers)} of youth job seekers · ${fmt(seekersHere.all)} of all ages · ${seekersWholeDistrict ? `${pickedDistrict?.name ?? ''} (whole district)` : scopeLabel} · click to pick`
+              : seekersFailed ? 'The job seekers register could not be loaded' : 'Loading'}
+            loading={!seekers && !seekersFailed}
+            action={<span title={`Unemployed people registered in their village by MIFOTRA, by the sectors they would work in; youth are 16–30. One person can name several sectors, so a job seeker can count under several categories. A register of who signed up, not an unemployment rate. Below district level the whole district's figure is shown.`} className="text-muted"><Info size={15} aria-hidden /></span>}>
+            {seekerRows.length ? (
+              <EChart option={seekerOpt} height={Math.max(220, seekerRows.length * 22 + 56)} label={`Youth job seekers in ${SEEKER_LABELS[seekerKey]} vs ${label} sites, per district`} onClick={pickByName} />
+            ) : seekersFailed ? (
+              <p className="py-6 text-center text-sm text-muted">Check that your portal account can open the job seekers layer, then reload the page.</p>
+            ) : <span />}
+          </ChartCard>
+        )}
 
         {stacked && anything && (
           <ChartCard title={`${label} sites per district, by type`}

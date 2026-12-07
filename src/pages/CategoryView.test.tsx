@@ -13,10 +13,11 @@ let clickName = '';
 vi.mock('../components/EChart', () => ({ default: (p: { label: string; onClick?: (name: string, i: number) => void }) => (
   <div role="img" aria-label={p.label}>{p.onClick && <button type="button" aria-label={`Click ${p.label}`} onClick={() => p.onClick!(clickName, 0)} />}</div>
 ) }));
-vi.mock('../data/jobSeekers', () => ({
+vi.mock('../data/jobSeekers', async (original) => ({
+  ...(await original<typeof import('../data/jobSeekers')>()),
   fetchJobSeekers: () => Promise.resolve(new Map([
-    ['11', { all: 1000, youth: 400, youthFemale: 250, sector: { mining: { all: 30, youth: 12 }, trade: { all: 0, youth: 0 }, industry: { all: 0, youth: 0 }, agriculture: { all: 0, youth: 0 } } }],
-    ['12', { all: 2000, youth: 600, youthFemale: 300, sector: { mining: { all: 70, youth: 28 }, trade: { all: 0, youth: 0 }, industry: { all: 0, youth: 0 }, agriculture: { all: 0, youth: 0 } } }],
+    ['11', { all: 1000, youth: 400, youthFemale: 250, sector: { mining: { all: 30, youth: 12 }, trade: { all: 300, youth: 150 }, industry: { all: 0, youth: 0 }, agriculture: { all: 0, youth: 0 } } }],
+    ['12', { all: 2000, youth: 600, youthFemale: 300, sector: { mining: { all: 70, youth: 28 }, trade: { all: 500, youth: 250 }, industry: { all: 0, youth: 0 }, agriculture: { all: 0, youth: 0 } } }],
   ])),
 }));
 vi.mock('../hooks/useCategoryDetail', () => ({ useCategoryDetail: () => ({ groups: [{ title: 'Mine sites by mineral', layer: 'mining-sites', field: 'commodity', rows: [{ value: 'Coltan', count: 3 }] }], loading: false }) }));
@@ -145,6 +146,21 @@ describe('CategoryView', () => {
     expect(screen.getByRole('button', { name: /^markets/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^all sites/i })).toBeInTheDocument();
     expect(screen.queryByText('What is mapped')).toBeNull();
+  });
+
+  it('Trade: youth job seekers seeking trade work per district, with their total, and columns in the table', async () => {
+    setup({ cat: 'trade', stats: [{ key: 'markets', status: 'ok', byDistrict: new Map([['11', 2], ['12', 3]]) }] });
+    expect(await screen.findByRole('img', { name: /youth job seekers in trade \(commerce\) vs trade & commerce sites, per district/i })).toBeInTheDocument();
+    // 150 + 250 youth name trade, of 1,000 youth job seekers; 800 of all ages.
+    expect(screen.getByText(/400 youth job seekers · 40(\.0)?% of youth job seekers · 800 of all ages/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /youth job seekers \(trade\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /all-age job seekers \(trade\)/i })).toBeInTheDocument();
+  });
+
+  it('Finance has no job seekers sector, so no job seekers chart', () => {
+    setup({ cat: 'finance', stats: [{ key: 'banks', status: 'ok', byDistrict: new Map([['11', 12]]) }] });
+    expect(screen.queryByRole('img', { name: /job seekers/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /job seekers/i })).toBeNull();
   });
 
   it('Industry: figure tiles that filter the map, industries per district, and no layer list', () => {
