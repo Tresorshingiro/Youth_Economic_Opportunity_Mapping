@@ -130,8 +130,13 @@ describe('CategoryView', () => {
     // 12 + 28 youth job seekers seek work in mining, of 1,000 youth job seekers.
     expect(await screen.findByText('40')).toBeInTheDocument();
     expect(screen.getByText(/^4(\.0)?% of youth job seekers · 100 of all ages/)).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /mining sites and sites per 10,000 youth by district/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /youth job seekers \(mining\)/i })).toBeInTheDocument();
+    expect(screen.getByText('Youth job seekers in mining (MIFOTRA)')).toBeInTheDocument();
+    expect(screen.getByText(/job seekers from MIFOTRA/)).toBeInTheDocument();
+    // No chart of sites per 10,000 youth per district any more.
+    expect(screen.queryByRole('img', { name: /per 10,000 youth by district/i })).toBeNull();
+    expect(screen.getByRole('img', { name: 'Mining sites per district' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /youth job seekers in mining and quarrying vs mining sites, per district/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /youth job seekers \(mining, mifotra\)/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /download csv/i })).toBeInTheDocument();
     expect(screen.queryByText('What is mapped')).toBeNull();
   });
@@ -141,7 +146,10 @@ describe('CategoryView', () => {
       { key: 'trade-centres', status: 'ok', byDistrict: new Map([['11', 5]]) },
       { key: 'markets', status: 'ok', byDistrict: new Map([['11', 2], ['12', 3]]) },
     ] });
-    expect(screen.getByRole('img', { name: /trade & commerce sites and sites per 10,000 youth/i })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /per 10,000 youth/i })).toBeNull();
+    expect(screen.getByText('Trade & Commerce at a glance')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Trade & Commerce sites per district' })).toBeInTheDocument();
+    expect(screen.getByText('Youth job seekers in trade (MIFOTRA)')).toBeInTheDocument();
     expect(screen.getByRole('img', { name: /sites per district, stacked by type/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^markets/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^all sites/i })).toBeInTheDocument();
@@ -152,9 +160,9 @@ describe('CategoryView', () => {
     setup({ cat: 'trade', stats: [{ key: 'markets', status: 'ok', byDistrict: new Map([['11', 2], ['12', 3]]) }] });
     expect(await screen.findByRole('img', { name: /youth job seekers in trade \(commerce\) vs trade & commerce sites, per district/i })).toBeInTheDocument();
     // 150 + 250 youth name trade, of 1,000 youth job seekers; 800 of all ages.
-    expect(screen.getByText(/400 youth job seekers · 40(\.0)?% of youth job seekers · 800 of all ages/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /youth job seekers \(trade\)/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /all-age job seekers \(trade\)/i })).toBeInTheDocument();
+    expect(screen.getByText(/Job seekers from MIFOTRA · 400 youth · 40(\.0)?% of youth job seekers · 800 of all ages/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /youth job seekers \(trade, mifotra\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /all-age job seekers \(trade, mifotra\)/i })).toBeInTheDocument();
   });
 
   it('Finance has no job seekers sector, so no job seekers chart', () => {
@@ -163,12 +171,13 @@ describe('CategoryView', () => {
     expect(screen.queryByRole('button', { name: /job seekers/i })).toBeNull();
   });
 
-  it('Industry: figure tiles that filter the map, industries per district, and no layer list', () => {
+  it('Industry: figure tiles that filter the map, industries per district, and no layer list', async () => {
     setup({ cat: 'industry', stats: [
       { key: 'industrial-parks', status: 'ok', byDistrict: new Map([['12', 1]]) },
       { key: 'fda-industries', status: 'ok', byDistrict: new Map([['11', 7], ['12', 3]]) },
     ] });
     expect(screen.getByText('Industry & Manufacturing at a glance')).toBeInTheDocument();
+    expect(await screen.findByText('Youth job seekers in manufacturing (MIFOTRA)')).toBeInTheDocument();
     expect(screen.queryByText('What is mapped')).toBeNull();
     expect(screen.queryByText('Industrial parks & special economic zones')).toBeNull();
     expect(screen.getByRole('img', { name: 'Food and beverage industries per district' })).toBeInTheDocument();
@@ -177,10 +186,13 @@ describe('CategoryView', () => {
     expect(screen.getByTestId('map').dataset.hidden).toBe('industrial-parks');
     expect(tile).toHaveAttribute('aria-pressed', 'true');
   });
-  it('Finance: a bank branch card and branches beside the rate per district, without the layer list', () => {
+  it('Finance: a bank branch card saying the MIFOTRA register has no matching sector, and no per-10,000 chart', () => {
     setup({ cat: 'finance', stats: [{ key: 'banks', status: 'ok', byDistrict: new Map([['11', 12], ['12', 30]]) }] });
     expect(screen.getByText('Financial Services at a glance')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /financial services sites and sites per 10,000 youth/i })).toBeInTheDocument();
+    expect(screen.getAllByText('Bank branches').length).toBeGreaterThan(0);
+    expect(screen.getByText('No matching sector in the MIFOTRA register')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Bank branches per district' })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /per 10,000 youth/i })).toBeNull();
     expect(screen.queryByText('What is mapped')).toBeNull();
   });
 
@@ -199,7 +211,8 @@ describe('CategoryView', () => {
       { key: 'health-centres', status: 'ok', byDistrict: new Map([['11', 8]]) },
       { key: 'hospitals', status: 'ok', byDistrict: new Map([['12', 2]]) },
     ] });
-    expect(screen.getByRole('img', { name: /health sites and sites per 10,000 youth by district/i })).toBeInTheDocument();
+    expect(screen.getByText('Health at a glance')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /per 10,000 youth/i })).toBeNull();
     expect(screen.getByRole('img', { name: /health sites per district, stacked by type/i })).toBeInTheDocument();
     expect(screen.queryByText('What is mapped')).toBeNull();
     cleanup();
