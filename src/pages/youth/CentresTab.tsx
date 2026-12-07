@@ -56,8 +56,8 @@ export default function CentresTab({ mode, province, district, districts, onSele
   const themeOpt = useMemo(() => themeDonutOption(here, mode), [here, mode]);
   const progOpt = useMemo(() => programmeOption(here, mode), [here, mode]);
   const monthOpt = useMemo(() => monthsOption(here, mode), [here, mode]);
-  const scopedIds = useMemo(() => new Set(scoped.map((c) => c.id)), [scoped]);
-  const centreOpt = useMemo(() => centresOption(all, mode, (id) => !filtered || (id !== null && scopedIds.has(id))), [all, mode, filtered, scopedIds]);
+  // Only the centres in the picked province or district (all of them when nothing is picked).
+  const centreOpt = useMemo(() => centresOption(here, mode, () => true), [here, mode]);
 
   const yearInfo = years.find((y) => y.year === year);
   const partial = yearInfo && yearInfo.quarters.length < 4 ? ` (${yearInfo.quarters.join(', ')} only)` : '';
@@ -67,7 +67,7 @@ export default function CentresTab({ mode, province, district, districts, onSele
     const d = districts.find((x) => same(x.name, name));
     if (d) onSelectDistrict(d.id === district?.id ? null : d.id);
   };
-  const h = all.health;
+  const h = here.health;
 
   if (failed) {
     return (
@@ -110,7 +110,7 @@ export default function CentresTab({ mode, province, district, districts, onSele
           <div className="flex h-full min-h-[380px] flex-col gap-2 sm:min-h-[460px]">
             <p className="text-xs text-muted">Click a centre to filter to its district.</p>
             <div className="flex-1">
-              <CentresMap points={points} mode={mode} onPickDistrict={pickDistrict} exportTitle={`Youth centres by attendances · ${scopeLabel} · ${yearInfo?.label ?? ''}`} />
+              <CentresMap points={points} mode={mode} onPickDistrict={pickDistrict} exportTitle={`Youth centres · ${scopeLabel} · ${yearInfo?.label ?? ''}`} />
             </div>
           </div>
         </div>
@@ -124,9 +124,11 @@ export default function CentresTab({ mode, province, district, districts, onSele
             {here.total ? <EChart option={monthOpt} height={230} label={`Youth centre attendances per month, ${scopeLabel}`} />
               : <p className="py-6 text-center text-sm text-muted">No monthly reports here.</p>}
           </ChartCard>
-          <ChartCard title="Attendances per centre" subtitle={`All centres · ${yearInfo?.label ?? ''}${filtered ? ` · ${scopeLabel} highlighted` : ''} · click to filter`} loading={loading}>
-            <EChart option={centreOpt} height={Math.max(180, all.byCentre.length * 22 + 10)} label="Youth centre attendances per centre"
-              onClick={(name) => { const c = centres.find((x) => x.name === name); if (c) pickDistrict(c.district); }} />
+          <ChartCard title="Attendances per centre" subtitle={`${filtered ? `Centres in ${scopeLabel}` : 'All centres'} · ${yearInfo?.label ?? ''} · click to filter`} loading={loading}>
+            {here.byCentre.length ? (
+              <EChart option={centreOpt} height={Math.max(180, here.byCentre.length * 22 + 10)} label={`Youth centre attendances per centre, ${scopeLabel}`}
+                onClick={(name) => { const c = centres.find((x) => x.name === name); if (c) pickDistrict(c.district); }} />
+            ) : <p className="py-6 text-center text-sm text-muted">No reports from youth centres in {scopeLabel} for this year.</p>}
           </ChartCard>
         <ChartCard title="Programmes" subtitle={`Top 15 by attendances · ${scopeLabel} · ${yearInfo?.label ?? ''}`} loading={loading}
           action={<span className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
@@ -139,12 +141,11 @@ export default function CentresTab({ mode, province, district, districts, onSele
         </ChartCard>
         <section className="rounded-xl border border-line bg-card p-3 shadow-card sm:p-4" aria-labelledby="centre-health">
           <h3 id="centre-health" className="flex items-center gap-2 text-sm font-semibold text-ink"><HeartPulse size={15} className="text-accent" aria-hidden /> Health services</h3>
-          <p className="mt-0.5 text-xs text-muted">All centres, {yearInfo?.label ?? ''} · national totals only, never per centre</p>
+          <p className="mt-0.5 text-xs text-muted">{filtered ? `Centres in ${scopeLabel}` : 'All centres'}, {yearInfo?.label ?? ''}</p>
           {loading ? <div className="skeleton mt-3 h-24" /> : (
             <dl className="tabular mt-3 grid grid-cols-2 gap-3 text-sm">
               {[
                 ['Counselled and tested (VCT)', h.counselledTested],
-                ['Tested HIV positive', h.positive],
                 ['Screened for STIs', h.stiScreened],
                 ['Condom beneficiaries', h.condomBeneficiaries],
                 ['Condoms distributed', h.condomsDistributed],

@@ -58,7 +58,7 @@ describe('statistics charts', () => {
     byTheme: [], byMonth: [],
     byProgramme: [{ name: 'Visits', theme: 'visits', male: 150, female: 100, total: 300 }],
     byCentre: [{ id: 'a', name: 'Kimisagara', total: 250, male: 0, female: 0 }, { id: 'b', name: 'Gatsibo', total: 50, male: 0, female: 0 }],
-    health: { counselledTested: 0, positive: 0, stiScreened: 0, condomBeneficiaries: 0, condomsDistributed: 0, pregnancyTests: 0 },
+    health: { counselledTested: 0,stiScreened: 0, condomBeneficiaries: 0, condomsDistributed: 0, pregnancyTests: 0 },
   };
 
   it('adds a "sex not recorded" part where a programme has a total without sexes', () => {

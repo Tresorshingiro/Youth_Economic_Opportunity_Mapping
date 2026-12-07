@@ -70,8 +70,8 @@ export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
   { id: 'education', label: 'Skills & Education', defaultOn: true },
   { id: 'transport', label: 'Transport & Services', defaultOn: true },
   { id: 'partners', label: 'Development partners', defaultOn: true },
-  // Youth agriculture flagship projects, run under the Ministry of Youth and Arts.
-  { id: 'projects', label: 'On-going projects (MoYA)', defaultOn: true },
+  // Government projects and the youth agriculture flagship sites.
+  { id: 'projects', label: 'On-going projects', defaultOn: true },
 ];
 
 /** Sectors in the Mini Youth Request sheet with no published layer yet. */

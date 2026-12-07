@@ -216,10 +216,10 @@ describe('valuesWhere', () => {
     expect(() => valuesWhere('x; DROP', ['a'])).toThrow();
   });
 });
-describe('On-going projects (MoYA)', () => {
+describe('On-going projects', () => {
   it('holds the youth agriculture flagship sites, out of Agriculture', () => {
     expect(LAYERS.find((l) => l.key === 'flagships')?.sector).toBe('projects');
-    expect(SECTORS.find((s) => s.id === 'projects')?.label).toBe('On-going projects (MoYA)');
+    expect(SECTORS.find((s) => s.id === 'projects')?.label).toBe('On-going projects');
     expect(LAYERS.filter((l) => l.sector === 'agriculture').map((l) => l.key)).toEqual(['food-basket', 'coffee-washing', 'tea-factories', 'cooperatives']);
   });
 });

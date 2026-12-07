@@ -25,10 +25,10 @@ export interface CentrePoint extends Centre {
 
 const COLOR = { light: [37, 99, 235], dark: [96, 165, 250] } as const;
 
-/** Circle size by attendances: area grows with the figure, so a busy centre does not swamp the map. */
-const size = (total: number, max: number) => (max > 0 ? 9 + 17 * Math.sqrt(total / max) : 10);
+/** Every centre is the same point; attendances are in its tooltip. */
+const POINT_SIZE = 10;
 
-/** Youth centres as circles sized by attendances; centres outside the picked area fade. */
+/** Youth centres as points; only the centres in the picked area are drawn. */
 export default function CentresMap({ points, mode, onPickDistrict, exportTitle = 'Youth centres' }: {
   points: CentrePoint[]; mode: Mode; onPickDistrict?: (district: string) => void;
   /** Title of the exported image, e.g. "Youth centres · Kigali · 2023–24". */
@@ -90,20 +90,20 @@ export default function CentresMap({ points, mode, onPickDistrict, exportTitle =
   useEffect(() => {
     const layer = layerRef.current;
     if (!layer) return;
-    const max = Math.max(0, ...points.map((p) => p.total));
+    const shown = points.filter((p) => p.inScope);
     const [r, g, b] = COLOR[mode];
     layer.removeAll();
-    // Faded first, so centres in scope draw on top.
-    for (const p of [...points].sort((a, b2) => Number(a.inScope) - Number(b2.inScope) || b2.total - a.total)) {
+    // Only the centres in the picked province or district, one point each.
+    for (const p of shown) {
       if (p.lon === null || p.lat === null) continue;
       layer.add(new Graphic({
         geometry: new Point({ longitude: p.lon, latitude: p.lat }),
         attributes: { id: p.id },
         symbol: new SimpleMarkerSymbol({
           style: 'circle',
-          size: size(p.total, max),
-          color: [r, g, b, p.inScope ? 0.85 : 0.25],
-          outline: { color: [255, 255, 255, p.inScope ? 1 : 0.5], width: 1.5 },
+          size: POINT_SIZE,
+          color: [r, g, b, 0.85],
+          outline: { color: [255, 255, 255, 1], width: 1.5 },
         }),
       }));
     }
@@ -120,7 +120,7 @@ export default function CentresMap({ points, mode, onPickDistrict, exportTitle =
     }
   }, [points, mode]);
 
-  const unmapped = points.filter((p) => p.lat === null).length;
+  const unmapped = points.filter((p) => p.inScope && p.lat === null).length;
 
   return (
     <div ref={boxRef} className="relative h-full min-h-[340px] overflow-hidden rounded-xl border border-line bg-surface sm:min-h-[420px]">
@@ -141,10 +141,10 @@ export default function CentresMap({ points, mode, onPickDistrict, exportTitle =
       )}
       <div className="pointer-events-none absolute bottom-3 left-3 rounded-lg border border-line bg-card/95 px-3 py-2 text-[11px] text-ink2 shadow-card">
         <p className="font-semibold text-ink">Youth centres</p>
-        <p className="text-muted">Circle size: attendances in the year{unmapped ? ` · ${unmapped} without a position` : ''}</p>
+        <p className="text-muted">Hover a centre for its attendances{unmapped ? ` · ${unmapped} without a position` : ''}</p>
       </div>
       <MapExport view={() => viewRef.current} title={exportTitle}
-        legend={{ items: [{ color: `rgb(${COLOR[mode].join(',')})`, label: 'Youth centre', shape: 'dot' }], note: `Circle size: attendances in the year${unmapped ? ` · ${unmapped} without a position` : ''}` }} />
+        legend={{ items: [{ color: `rgb(${COLOR[mode].join(',')})`, label: 'Youth centre', shape: 'dot' }], note: unmapped ? `${unmapped} centres without a position` : undefined }} />
     </div>
   );
 }

@@ -402,14 +402,14 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
         )}
         {cat === 'projects' && (
           <ChartCard title={`${label} at a glance`} subtitle={scopeLabel} loading={loading || govProjects === null}
-            action={<span title="Government projects: one entry per project, in the districts it runs in, from the Government_Project layer. Youth agri flagship sites: the Ministry of Youth and Arts flagship table." className="text-muted"><Info size={15} aria-hidden /></span>}>
+            action={<span title="Government projects: one entry per project, in the districts it runs in, from the Government_Project layer. Youth agri flagship sites: the youth agriculture flagship table." className="text-muted"><Info size={15} aria-hidden /></span>}>
             <StatTiles items={[
               {
                 label: 'Government projects', value: fmt(projectsHere.length),
                 sub: `${fmt(ministries.length)} ministries${!area && projectsHere.some((p) => p.national) ? ` · ${fmt(projectsHere.filter((p) => p.national && !p.districts.length).length)} national, no district` : area && area.level !== 'province' && area.level !== 'district' ? ' · in the whole district' : ''}`,
                 color: SECTOR_COLORS.projects[mode],
               },
-              ...counted.filter((l) => l.key === 'flagships').map((l) => ({ label: l.title, value: fmt(byLayer.get(l.key) ?? 0), sub: 'Youth agriculture, MoYA', color: layerStyle(l, mode, true).color })),
+              ...counted.filter((l) => l.key === 'flagships').map((l) => ({ label: l.title, value: fmt(byLayer.get(l.key) ?? 0), sub: 'Youth agriculture', color: layerStyle(l, mode, true).color })),
             ]} />
           </ChartCard>
         )}

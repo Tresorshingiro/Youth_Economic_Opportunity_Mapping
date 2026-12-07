@@ -6,8 +6,8 @@
  *   centre is kept once, with the first valid position.
  * - Programme names are spelt several ways ("IPC & Peer Education" / "IPC and Peer Education", "Job desk" /
  *   "Job Desk"): they are merged by a normalised key and grouped into themes.
- * - Health results (HIV positive, new cases, condoms handed out) are not attendances: they are kept apart and only
- *   shown as national totals, never per centre or month.
+ * - Health results (HIV positive, new cases, condoms handed out) are not attendances: they are kept apart. HIV test
+ *   results are never shown; the other health figures follow the province or district picked, never per centre.
  * - A row's attendance is male + female; where both are blank its total is used (sex not recorded).
  */
 import { shortProvince } from './stats';
@@ -175,8 +175,11 @@ export interface CentreSummary {
   /** Fiscal months, July first. */
   byMonth: { month: string; male: number; female: number; other: number }[];
   byCentre: { id: string | null; name: string; total: number; male: number; female: number }[];
-  /** National health service figures (counts of people, or of condoms for `condomsDistributed`). */
-  health: { counselledTested: number; positive: number; stiScreened: number; condomBeneficiaries: number; condomsDistributed: number; pregnancyTests: number };
+  /**
+   * Health service figures for the centres given (counts of people, or of condoms for `condomsDistributed`).
+   * HIV test results are deliberately not summarised.
+   */
+  health: { counselledTested: number; stiScreened: number; condomBeneficiaries: number; condomsDistributed: number; pregnancyTests: number };
 }
 
 /**
@@ -233,7 +236,6 @@ export function summarizeCentres(acts: ActivityRecord[], centres: Centre[], year
     byCentre: [...cents.values()].sort((a, b) => b.total - a.total),
     health: {
       counselledTested: hs(/counsel+ed and tested/),
-      positive: hs(/hiv positive/),
       stiScreened: hs(/\bstis? screening/),
       condomBeneficiaries: hs(/condoms? beneficiar/),
       condomsDistributed: hs(/condoms distributed/),

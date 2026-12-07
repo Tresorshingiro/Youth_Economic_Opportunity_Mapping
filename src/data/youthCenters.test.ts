@@ -81,7 +81,8 @@ describe('summarizeCentres', () => {
     const s = summarizeCentres(acts, centres, '2023-2024', null);
     expect(s.total).toBe(180 + 30 + 10 + 40 + 50);
     expect(s.male).toBe(100 + 10 + 5 + 30);
-    expect(s.health).toMatchObject({ positive: 3, counselledTested: 50 });
+    expect(s.health.counselledTested).toBe(50);
+    expect(s.health).not.toHaveProperty('positive');
     expect(s.byProgramme.find((p) => /peer/i.test(p.name))!.total).toBe(40);
     expect(s.byMonth[0]).toEqual({ month: 'Jul', male: 130, female: 100, other: 40 });
     expect(s.centresReporting).toBe(2);
@@ -91,6 +92,11 @@ describe('summarizeCentres', () => {
     const s = summarizeCentres(acts, centres, '2023-2024', new Set(['{A}']));
     expect(s.total).toBe(220);
     expect(s.byCentre).toEqual([{ id: '{A}', name: 'Kimisagara', total: 220, male: 115, female: 105 }]);
+    expect(s.health.counselledTested).toBe(0);
+  });
+
+  it('counts health services for the centres given only', () => {
+    expect(summarizeCentres(acts, centres, '2023-2024', new Set(['{C}'])).health.counselledTested).toBe(50);
   });
 
   it('lists reporting years with the quarters each covers (rows without a programme are dropped)', () => {
