@@ -5,9 +5,9 @@ import { ChartCard, KpiCard, ShareBar } from '../../components/Cards';
 import { SEX_COLORS } from '../../charts/youthCharts';
 import {
   BRANCH_COLORS, branchByGroupOption, branchDonutOption, employersOption, graduatesOption, internetOption, labourAreaOption, labourShareOption,
-  labourStatusOption, neetEducationOption, neetSexRoundsOption, povertyOption, provinceCompareOption, schoolRatesOption,
+  labourStatusOption, neetGroupsOption, neetSexRoundsOption, povertyOption, provinceCompareOption, schoolRatesOption,
 } from '../../charts/statsCharts';
-import { neetBySex, shortProvince, type Economy, type Education, type Ict, type Labour, type Neet } from '../../data/stats';
+import { neetBySex, neetGroupRate, shortProvince, type Economy, type Education, type Ict, type Labour, type Neet, type NeetGroup } from '../../data/stats';
 import { compact, fmt, pct } from '../../lib/format';
 import type { Mode } from '../../theme';
 
@@ -86,7 +86,9 @@ function Unavailable({ what }: { what: string }) {
   );
 }
 
-const Kpis = ({ children }: { children: ReactNode }) => <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">{children}</div>;
+const Kpis = ({ children, five = false }: { children: ReactNode; five?: boolean }) => (
+  <div className={`grid grid-cols-2 gap-2.5 sm:gap-3 ${five ? 'sm:grid-cols-3 xl:grid-cols-5' : 'lg:grid-cols-4'}`}>{children}</div>
+);
 
 /* ------------------------------------------------------------------ Economic activity */
 
@@ -290,23 +292,41 @@ export function LabourTab({ labour, mode, loading, failed, districtChart, map, l
 
 /* ------------------------------------------------------------------ NEET */
 
-export function NeetTab({ neet, mode, loading, failed, districtChart, map, lead, scope, scopeNeet }: TabProps & { neet: Neet | null; scopeNeet?: ScopeNeet | null }) {
+/** The NEET rate per group (neet_stats_categories), one chart each. */
+const GROUP_CHARTS = [
+  { title: 'NEET rate by sex', subtitle: 'Share of young women and of young men who are NEET', match: /^sex/i, height: 140 },
+  { title: 'NEET rate by education level', subtitle: 'Share of the youth at each level who are NEET', match: /educ/i, height: 220 },
+  { title: 'NEET rate by subsistence farming', subtitle: 'Youth who took part in subsistence agriculture, and who did not', match: /agricult|farm/i, height: 140 },
+] as const;
+
+export function NeetTab({ neet, mode, loading, failed, districtChart, map, lead, scope, scopeNeet, groups = null, groupsFailed = false }: TabProps & {
+  neet: Neet | null; scopeNeet?: ScopeNeet | null;
+  /** The NEET rate per group of youth (LFS 2025), from its own table. */
+  groups?: NeetGroup[] | null; groupsFailed?: boolean;
+}) {
   const last = neet?.rounds.at(-1);
   const prev = neet?.rounds.at(-2);
   const sexOpt = useMemo(() => neetSexRoundsOption(neet?.rounds ?? [], mode), [neet, mode]);
-  const eduOpt = useMemo(() => neetEducationOption(neet?.byEducation ?? [], mode), [neet, mode]);
   const povOpt = useMemo(() => (neet ? povertyOption(neet.poverty, mode) : {}), [neet, mode]);
   const split = last ? neetBySex(last) : null;
   const eduNow = neet?.byEducation.at(-1);
   const lowEdu = eduNow ? eduNow.levels.filter((x) => /none|primary/i.test(x.level)).reduce((a, x) => a + x.pct, 0) : null;
   const pov = neet?.poverty;
   const local = scope && scopeNeet ? scopeNeet : null;
+  // The groups table is LFS 2025: the national rate it is read against is that round's, when the NEET table has it.
+  const national = last && /2025/.test(last.period) ? { rate: last.rate, period: last.period } : null;
+  // One chart per group: sex, education, subsistence farming.
+  const groupOpts = useMemo(() => Object.fromEntries(GROUP_CHARTS.map((c) => [c.title,
+    neetGroupsOption((groups ?? []).filter((g) => c.match.test(g.category)), national, mode)])), [groups, national?.rate, national?.period, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const women = neetGroupRate(groups, /^sex/i, /^(female|women)/i);
+  const men = neetGroupRate(groups, /^sex/i, /^(male|men)/i);
+  const hasGroups = !!groups?.length;
 
   if (failed) return <Unavailable what="NEET" />;
   return (
     <div className="space-y-4">
       <SourceNote>Youth not in employment, education or training, from the Labour Force Survey rounds, with the highest level NEET youth attained and youth poverty (EICV7). National figures, with the NEET rate per province and per district (LFS 2025).</SourceNote>
-      <Kpis>
+      <Kpis five={hasGroups || (loading && !groupsFailed)}>
         {local ? (
           <KpiCard accent loading={loading} label={`Youth NEET rate · ${scope}`} value={p1(local.rate)}
             sub={`LFS 2025 district rate${local.districts > 1 ? 's, youth-weighted' : ''} · Rwanda ${p1(last?.rate)}`} />
@@ -329,6 +349,10 @@ export function NeetTab({ neet, mode, loading, failed, districtChart, map, lead,
               { key: 'm', name: 'Young men', value: split.male, color: SEX_COLORS[mode].male },
             ]} /> : undefined} />
         )}
+        {(hasGroups || (loading && !groupsFailed)) && (
+          <KpiCard loading={loading} label="NEET rate · young women · Rwanda 2025" value={p1(women)}
+            sub={women !== null && men !== null ? `young men ${p1(men)} · ${(women / men).toFixed(1)}× as likely` : ''} />
+        )}
         <KpiCard loading={loading} label={`NEET with primary or less · Rwanda ${eduNow?.period ?? ''}`} value={p1(lowEdu)} sub="no schooling or primary only" />
         <KpiCard loading={loading} label="Youth below the poverty line · Rwanda" value={p1(pov?.youthBelowLine)}
           sub={pov ? `${p1(pov.youthExtreme)} in extreme poverty · whole population ${p1(pov.overallBelowLine)}` : ''} />
@@ -338,9 +362,14 @@ export function NeetTab({ neet, mode, loading, failed, districtChart, map, lead,
         <ChartCard title="NEET young women and men" subtitle="Per survey round" loading={loading} action={<NationalTag scope={scope} />}>
           <EChart option={sexOpt} height={240} label="NEET young women and men per survey round" />
         </ChartCard>
-        <ChartCard title="Education of NEET youth" subtitle="Highest level attained, share of NEET youth" loading={loading} action={<NationalTag scope={scope} />}>
-          <EChart option={eduOpt} height={240} label="Highest education level attained by NEET youth" />
-        </ChartCard>
+        {groupsFailed ? (
+          <div className="lg:col-span-2"><Unavailable what="NEET rate by group" /></div>
+        ) : (hasGroups || loading) && GROUP_CHARTS.map((c) => (
+          <ChartCard key={c.title} title={c.title} loading={loading}
+            subtitle={`${c.subtitle} · Labour Force Survey 2025`} action={<NationalTag scope={scope} />}>
+            <EChart option={groupOpts[c.title]} height={c.height} label={`Youth ${c.title}`} />
+          </ChartCard>
+        ))}
         <ChartCard className="lg:col-span-2" title="Poverty: youth and the whole population" subtitle="Share below the poverty line and in extreme poverty (EICV7)" loading={loading} action={<NationalTag scope={scope} />}>
           <EChart option={povOpt} height={220} label="Poverty rates for youth and for the whole population" />
         </ChartCard>

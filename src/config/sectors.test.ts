@@ -40,7 +40,7 @@ describe('LAYERS', () => {
     expect(LAYERS.filter((l) => l.sector === 'health').map((l) => l.key)).toEqual(['health-centres', 'health-posts', 'hospitals', 'clinics']);
     const mining = LAYERS.find((l) => l.key === 'mining-sites')!;
     expect(mining.sector).toBe('mining');
-    expect(layerPath(mining)).toBe('/api/portal/srv/rest/services/Hosted/RW_Mining_Register_Admin/FeatureServer/1');
+    expect(layerPath(mining)).toBe('https://gh.space.gov.rw/server/rest/services/Hosted/RW_Mining_Register_Admin/FeatureServer/1');
     expect(mining.popupFields.map((f) => f.field)).not.toContain('company');
   });
 
@@ -64,8 +64,8 @@ describe('Skills & Education', () => {
   const ctx = { names: new Map([['11', 'Nyarugenge']]), pointIds: new Map([['universities', new Map([['11', [4, 9]]])]]) };
 
   it('takes TVET schools only from the secondary schools layer, and universities from layer 4', () => {
-    expect(layerPath(tvet)).toBe('/api/portal/srv/rest/services/Education_Facilities/FeatureServer/2');
-    expect(layerPath(unis)).toBe('/api/portal/srv/rest/services/Education_Facilities/FeatureServer/4');
+    expect(layerPath(tvet)).toBe('https://gh.space.gov.rw/server/rest/services/Education_Facilities/FeatureServer/2');
+    expect(layerPath(unis)).toBe('https://gh.space.gov.rw/server/rest/services/Education_Facilities/FeatureServer/4');
     expect(layerWhere(tvet, null, ctx)).toBe("school_category = 'TVET'");
   });
 
@@ -111,7 +111,8 @@ describe('SECTORS', () => {
   });
   it('lists the sectors still waiting for data', () => {
     expect(PENDING_SECTORS).not.toContain('Skills & Education');
-    expect(PENDING_SECTORS).toContain('SACCOs & MFIs');
+    expect(PENDING_SECTORS).toContain('Microfinance institutions (MFIs)');
+    expect(PENDING_SECTORS.some((s) => /sacco/i.test(s))).toBe(false);
   });
 });
 
@@ -124,6 +125,17 @@ describe('layers without a district_id field (live service schema)', () => {
     expect(fda.districtJoin).toBe('name');
     expect(garages.districtJoin).toBe('point');
     expect(LAYERS.find((l) => l.key === 'banks')!.districtJoin ?? 'id').toBe('id');
+  });
+
+  it('adds Umurenge SACCOs under Financial Services, joined by district name, located by position below district', () => {
+    const sacco = LAYERS.find((l) => l.key === 'saccos')!;
+    expect(sacco.sector).toBe('finance');
+    expect(layerPath(sacco)).toBe('https://gh.space.gov.rw/server/rest/services/Hosted/Umurenge_SACCO_Location/FeatureServer/0');
+    expect(sacco.districtJoin).toBe('name');
+    expect(layerWhere(sacco, GASABO, { names, pointIds: new Map() })).toBe("UPPER(district) = 'GASABO'");
+    expect(needsSpatial(sacco, 'sector')).toBe(true);
+    expect(popupSpec(sacco).outFields).toEqual(expect.arrayContaining(['sacco_name', 'district', 'sector']));
+    expect(popupSpec(sacco).outFields).not.toContain('district_id');
   });
 
   it('never asks a layer for a field it does not have', () => {

@@ -18,7 +18,10 @@ import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
 import Graphic from '@arcgis/core/Graphic';
 import Polygon from '@arcgis/core/geometry/Polygon';
 import Polyline from '@arcgis/core/geometry/Polyline';
+import Point from '@arcgis/core/geometry/Point';
 import SimpleLineSymbol from '@arcgis/core/symbols/SimpleLineSymbol';
+import TextSymbol from '@arcgis/core/symbols/TextSymbol';
+import * as reactiveUtils from '@arcgis/core/core/reactiveUtils';
 import { EXTRA_SERVICES, LAYERS, SECTORS, districtWhere, layerPath, layerWhere, popupSpec, valuesWhere, sectorLabel, type LayerDef, type SectorId, type WhereContext } from '../config/sectors';
 import { toMapGeoJson } from '../data/foodBasket';
 import type { FlagshipSet } from '../data/flagships';
@@ -26,13 +29,20 @@ import type { CoopSet } from '../data/cooperatives';
 import type { Area } from '../data/area';
 import { basketOutlineWhere, basketPointWhere, outerEdges } from './areaFocus';
 import { layerShown, type SectorFilter } from '../data/sectorFilter';
-import { SERVICES, layerUrl, type FoodBasket } from '../lib/api';
-import { fmt } from '../lib/format';
+import { SERVICES, districtShapesOnce, layerUrl, type FoodBasket } from '../lib/api';
+import type { DistrictShape } from '../lib/pointInPolygon';
+import { compact, fmt } from '../lib/format';
+import { districtRoom, fitGroup, labelMaxPx, labelMinPx } from './fitInDistrict';
+import { districtLabelGraphics } from './labelGraphics';
+import { bubbleLayout, bubbleSize, bubbleSvg, districtGroups, groupSlices, groupsOn, svgDataUrl, type DistrictGroup } from '../data/districtGroups';
+import PictureMarkerSymbol from '@arcgis/core/symbols/PictureMarkerSymbol';
+import type { LayerStats } from '../data/economy';
+import FilterBadge from './FilterBadge';
 import { PER_YOUTH, densityBreaks, densityClasses, fmtDensity, type DensityDistrict, type DensityMeasure } from '../data/density';
 import { SECTOR_COLORS, type Mode } from '../theme';
 import { DEFAULT_BASEMAP, MAX_ZOOM, PAN_LIMIT, RWANDA_EXTENT, VIEW_LODS, isDarkBasemap, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
-import { createRwandaMask } from './rwandaMask';
+import { createAreaMask, createRwandaMask } from './rwandaMask';
 import EconomyFilterPanel from './EconomyFilterPanel';
 import MapExport from './MapExport';
 import type { LegendRow } from '../lib/exportImage';
@@ -73,6 +83,24 @@ interface Props {
    * each layer its own colour and marker shape). Fixed for the map's life.
    */
   colorBy?: 'category' | 'layer';
+  /**
+   * Sites per district and layer. Across Rwanda or a province the sites are grouped per district from these
+   * (one circle per district); picking a district shows its sites.
+   */
+  stats?: LayerStats[];
+}
+
+/**
+ * Zoomed in closer than this (about a district filling the map), the district circles give way to the sites
+ * themselves, so zooming in shows where the opportunities are.
+ */
+export const GROUP_MIN_SCALE = 400_000;
+
+
+/** Where the map is filtered to: the districts layer shows only these. */
+export function districtsShownWhere(area: Area | null): string {
+  if (!area) return '1=1';
+  return area.level === 'province' ? `district_id LIKE '${area.code}%'` : districtWhere(area.code.slice(0, 2));
 }
 
 /** Density classes, light to dark; districts with nothing mapped get the grey of their own class. */
@@ -106,8 +134,6 @@ function densityStyle(data: Map<string, DensityDistrict>, measure: DensityMeasur
 const CLUSTER_MAX_SCALE = 40_000;
 /** Site names from about zoom 15. */
 const NAME_SCALE = 20_000;
-/** District names between the national view and street level. */
-const DISTRICT_LABELS = { minScale: 1_500_000, maxScale: 60_000 };
 
 /** Food basket site outlines from about zoom 13, where a site is big enough to see. */
 const OUTLINE_MIN_SCALE = 60_000;
@@ -282,13 +308,6 @@ function nameLabels(def: LayerDef) {
   }];
 }
 
-const districtLabels = [{
-  labelExpressionInfo: { expression: 'Upper($feature.district)' },
-  deconflictionStrategy: 'static' as const,
-  ...DISTRICT_LABELS,
-  symbol: { ...LABEL_TEXT, font: { family: 'Noto Sans', size: 9, weight: 'bold' as const } },
-}];
-
 interface Hover {
   x: number;
   y: number;
@@ -300,16 +319,25 @@ interface Hover {
   count: number | null; // cluster: sites in it
   /** In the density view: the district under the pointer. */
   district?: DensityDistrict;
+  /** A district's circle of grouped sites. */
+  group?: DistrictGroup;
 }
 
 export default function EconomyMap({
   filter, onFilter, area, areaRings = null, onSelect, mode, foodBasket, flagships = null, cooperatives = null, whereCtx,
   sectorCounts = {}, layerCounts = new Map(), shownTotal = 0, scopeTotal = 0, scopeLabel = 'Rwanda', density = null, colorBy = 'category',
-  fieldFilter = null,
+  fieldFilter = null, stats = [],
 }: Props) {
   // Fixed for the map's life: a category tab colours by layer, the overview by category.
   const byLayer = colorBy === 'layer';
   const styleOf = (def: LayerDef) => layerStyle(def, mode, byLayer);
+  /** A district ring's slice for a layer: the layer itself on a category tab, its category on the overview. */
+  const sliceStyle = (key: string) => {
+    const def = LAYERS.find((l) => l.key === key)!;
+    return byLayer
+      ? { key, label: def.title, color: styleOf(def).color }
+      : { key: def.sector, label: sectorLabel(def.sector), color: SECTOR_COLORS[def.sector][mode] };
+  };
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const densityRef = useRef(density);
@@ -329,6 +357,26 @@ export default function EconomyMap({
   const areaRef = useRef(area);
   areaRef.current = area;
   const focusRef = useRef<GraphicsLayer | null>(null);
+  const areaMaskRef = useRef<ReturnType<typeof createAreaMask> | null>(null);
+  /** One circle per district with its number of sites (national and province views). */
+  const groupLayerRef = useRef<GraphicsLayer | null>(null);
+  /** District names, fitted to their districts (above the circles). */
+  const nameLayerRef = useRef<GraphicsLayer | null>(null);
+  /** Metres per pixel once the map is still: names and circles are fitted to the districts at this zoom. */
+  const [resolution, setResolution] = useState(0);
+  /** The map's width (names grow with it), and whether a picture is being taken (names larger still). */
+  const [viewWidth, setViewWidth] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [shapes, setShapes] = useState<DistrictShape[] | null>(null);
+  /** Zoomed in past GROUP_MIN_SCALE: the sites show instead of the district circles. */
+  const [zoomedIn, setZoomedIn] = useState(false);
+  const grouped = !zoomedIn && groupsOn({ area, density: !!density, fieldFilter: !!fieldFilter, hasStats: stats.length > 0 });
+  const groups = useMemo(
+    () => (grouped ? districtGroups(stats, (k) => layerShown(filter, k), area?.level === 'province' ? area.districtIds : null, whereCtx.names) : []),
+    [grouped, stats, filter, area, whereCtx.names],
+  );
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
   const [failedLayers, setFailedLayers] = useState<string[]>([]);
   const [basemapId, setBasemapId] = useState<string>(DEFAULT_BASEMAP);
   const [clustered, setClustered] = useState(true);
@@ -349,7 +397,6 @@ export default function EconomyMap({
       outFields: ['district_id', 'district'],
       popupEnabled: false,
       title: 'Districts',
-      labelingInfo: districtLabels,
     });
     districtsRef.current = districts;
     // Loads of a view torn down by unmount (or React StrictMode's dev double mount) reject; that is not a failure.
@@ -377,7 +424,15 @@ export default function EconomyMap({
     // The picked sector, cell or village: tinted, with its outer edge traced in amber; above the mask, under the points.
     const focus = new GraphicsLayer({ title: 'Picked area', listMode: 'hide' });
     focusRef.current = focus;
-    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [districts, mask.layer, focus, ...points] });
+    // Everything outside a picked area is shaded (under the Rwanda mask, so the border stays crisp).
+    const areaMask = createAreaMask(DEFAULT_BASEMAP);
+    areaMaskRef.current = areaMask;
+    // The district circles sit above every site layer.
+    const groupLayer = new GraphicsLayer({ title: 'Sites per district', listMode: 'hide', visible: false });
+    groupLayerRef.current = groupLayer;
+    const nameLayer = new GraphicsLayer({ title: 'District names', listMode: 'hide' });
+    nameLayerRef.current = nameLayer;
+    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [districts, areaMask.layer, mask.layer, focus, ...points, groupLayer, nameLayer] });
     const mv = new MapView({
       container: host.current,
       map,
@@ -391,8 +446,25 @@ export default function EconomyMap({
     const stopControls = addMapControls(mv, (id) => {
       setBasemapId(id);
       mask.restyle(id);
+      areaMask.restyle(id);
     }, boxRef.current);
     mv.ui.add(panelHost, 'top-left');
+    // Close in, the circles give way to the sites.
+    const scaleWatch = reactiveUtils.watch(
+      () => mv.scale,
+      (s) => live && setZoomedIn(typeof s === 'number' && s > 0 && s < GROUP_MIN_SCALE),
+      { initial: true },
+    );
+    const resolutionWatch = reactiveUtils.watch(
+      () => (mv.stationary ? `${mv.resolution}|${mv.width}` : ''),
+      (k) => {
+        if (!live || !k) return;
+        const [r, w] = String(k).split('|').map(Number);
+        if (r > 0) setResolution(r);
+        if (w > 0) setViewWidth(w);
+      },
+      { initial: true },
+    );
 
     const pointHit = async (e: { x: number; y: number }) => {
       // Sites first; a flagship place's area counts too (hovering anywhere in it names it).
@@ -403,8 +475,22 @@ export default function EconomyMap({
     const defOf = (layer: unknown) =>
       LAYERS.find((l) => pointLayers.current.get(l.key) === layer) ?? (flagshipAreas.current.includes(layer as GeoJSONLayer) ? FLAGSHIP_DEF : undefined);
 
-    // A cluster zooms in; a site opens its popup; empty district area selects the district.
+    const groupHit = async (e: { x: number; y: number }) => {
+      if (!groupLayer.visible) return null;
+      const res = await mv.hitTest(e, { include: [groupLayer] });
+      const r = res.results.find((x) => x.type === 'graphic');
+      const id = r && 'graphic' in r ? String(r.graphic.attributes?.district_id ?? '') : '';
+      return groupsRef.current.find((g) => g.id === id) ?? null;
+    };
+
+    // A district's circle picks the district; a cluster zooms in; a site opens its popup; empty district area selects the district.
     const click = mv.on('click', async (e) => {
+      const group = await groupHit(e).catch(() => null);
+      if (group) {
+        e.stopPropagation();
+        selectRef.current(group.id);
+        return;
+      }
       const hit = await mv.hitTest(e);
       const graphics = hit.results.filter((r) => r.type === 'graphic');
       const point = graphics.find((r) => 'graphic' in r && r.graphic.layer !== districts && r.graphic.layer !== mask.layer && r.graphic.layer !== focus &&
@@ -429,6 +515,11 @@ export default function EconomyMap({
     const move = mv.on('pointer-move', (e) => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(async () => {
+        if (groupLayer.visible) {
+          const g = await groupHit(e).catch(() => null);
+          if (host.current) host.current.style.cursor = g ? 'pointer' : '';
+          return setHover(g ? { x: e.x, y: e.y, title: g.name, sector: 'trade', color: '', layer: '', count: null, group: g } : null);
+        }
         const dens = densityRef.current;
         if (dens) {
           const res = await mv.hitTest(e, { include: [districts] }).catch(() => null);
@@ -459,6 +550,8 @@ export default function EconomyMap({
     return () => {
       live = false;
       cancelAnimationFrame(frame);
+      scaleWatch.remove();
+      resolutionWatch.remove();
       stopControls();
       click.remove();
       move.remove();
@@ -472,6 +565,9 @@ export default function EconomyMap({
       basketOutlineRef.current = null;
       flagshipAreas.current = [];
       focusRef.current = null;
+      areaMaskRef.current = null;
+      groupLayerRef.current = null;
+      nameLayerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -585,8 +681,10 @@ export default function EconomyMap({
 
   // Visibility follows the filter (panel and category chips).
   useEffect(() => {
-    // The density view shades districts instead of drawing the sites.
-    const sites = !density;
+    // The density view shades districts instead of drawing the sites; across Rwanda or a province the sites
+    // are grouped into one circle per district.
+    const sites = !density && !grouped;
+    if (groupLayerRef.current) groupLayerRef.current.visible = grouped;
     for (const def of LAYERS) {
       const layer = pointLayers.current.get(def.key);
       if (layer) layer.visible = sites && layerShown(filter, def.key);
@@ -594,7 +692,88 @@ export default function EconomyMap({
     if (basketOutlineRef.current) basketOutlineRef.current.visible = sites && layerShown(filter, 'food-basket');
     for (const l of flagshipAreas.current) l.visible = sites && layerShown(filter, FLAGSHIP_DEF.key);
     setHover(null);
-  }, [filter, foodBasket, flagships, cooperatives, !density]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [filter, foodBasket, flagships, cooperatives, !density, grouped]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // District outlines, for the names, the circles and the shading outside a picked area: fetched once.
+  useEffect(() => {
+    let live = true;
+    districtShapesOnce().then((s) => live && setShapes(s)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // District names, each sized to fit inside its district at the current zoom, so every district (Nyarugenge too)
+  // is named on screen and in an exported picture. While the sites are grouped, each district's circles (one per
+  // sub-category; on the overview, per category) sit with its name under them, the whole group shrunk to fit
+  // inside the district. Names are on a layer above the circles, so a neighbour's circle never covers one.
+  const showNames = grouped || showDistricts || !!density;
+  useEffect(() => {
+    const circles = groupLayerRef.current;
+    const names = nameLayerRef.current;
+    if (!circles || !names) return;
+    circles.removeAll();
+    names.removeAll();
+    // Close in (past 1:60,000) the district is the whole view: its name would only cover the sites.
+    if (!shapes || resolution <= 0 || !showNames || (!grouped && resolution < 16)) return;
+    const nameMax = labelMaxPx(viewWidth, exporting) * 0.9;
+    const nameMin = labelMinPx(exporting);
+    const name = (s: DistrictShape) => String(s.name || whereCtx.names.get(s.id) || '').toUpperCase();
+    const nameSymbol = (text: string, size: number, y = 0, angle = 0) => new TextSymbol({
+      text, angle, color: '#ffffff', haloColor: [0, 0, 0, 0.75], haloSize: size < 7 ? 0.9 : size > 14 ? 1.8 : 1.25,
+      verticalAlignment: y ? 'top' : 'middle', horizontalAlignment: 'center', yoffset: `${y}px`,
+      font: { family: 'Noto Sans', size: `${size}px`, weight: 'bold' },
+    });
+    if (!grouped) {
+      const ids = area ? new Set(area.districtIds) : null;
+      // A district too small for its name (Nyarugenge) gets it beside the district, with a pointer.
+      const items = shapes.filter((s) => !ids || ids.has(s.id)).map((s) => ({ id: s.id, rings: s.rings, lines: [name(s)] }));
+      names.addMany(districtLabelGraphics(items, resolution, { max: nameMax, min: nameMin }));
+      return;
+    }
+    const where = new Map(shapes.map((s) => [s.id, s]));
+    const perDistrict = groups.map((grp) => ({ grp, slices: groupSlices(grp, sliceStyle) }));
+    // One scale for every circle on the map, so equal sizes mean equal numbers across districts and sub-categories
+    // (before a small district shrinks its group to fit).
+    const max = Math.max(0, ...perDistrict.flatMap((d) => d.slices.map((s) => s.count)));
+    for (const { grp, slices } of perDistrict) {
+      const shape = where.get(grp.id);
+      const room = shape ? districtRoom(shape.rings, resolution) : null;
+      if (!shape || !room) continue;
+      const at = new Point({ longitude: room.at[0], latitude: room.at[1] });
+      const attributes = { district_id: grp.id };
+      const text = name(shape) || grp.name.toUpperCase();
+      const fit = fitGroup(slices.map((s) => bubbleSize(s.count, max)), bubbleLayout, text, room, undefined, { max: nameMax * 0.85, min: nameMin });
+      circles.addMany(slices.map((s, i) => new Graphic({
+        geometry: at, attributes,
+        symbol: new PictureMarkerSymbol({
+          url: svgDataUrl(bubbleSvg(s.color, s.count < 10_000 ? fmt(s.count) : compact(s.count), fit.sizes[i])),
+          width: `${fit.sizes[i]}px`, height: `${fit.sizes[i]}px`,
+          xoffset: `${fit.offsets[i][0]}px`, yoffset: `${fit.offsets[i][1]}px`,
+        }),
+      })));
+      names.add(new Graphic({ geometry: at, attributes, symbol: nameSymbol(text, fit.nameFont, fit.nameY) }));
+    }
+  }, [grouped, groups, shapes, mode, resolution, viewWidth, exporting, showNames, area?.code]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Only the picked area's districts are drawn; everything outside the area is shaded.
+  useEffect(() => {
+    const d = districtsRef.current;
+    if (d) d.definitionExpression = districtsShownWhere(area);
+    const mask = areaMaskRef.current;
+    if (!mask) return;
+    if (!area) {
+      mask.set(null);
+      return;
+    }
+    if (area.level !== 'province' && area.level !== 'district' && areaRings?.length) {
+      mask.set(areaRings);
+      return;
+    }
+    if (!shapes) return;
+    const ids = new Set(area.districtIds);
+    mask.set(shapes.filter((s) => ids.has(s.id)).flatMap((s) => s.rings));
+  }, [area?.code, areaRings, shapes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Zoom to what the filter shows (as in School_report): a sector mapped only in Kigali flies to Kigali.
   // Not on first load, and not while a district is picked (the district frames the view then).
@@ -662,7 +841,6 @@ export default function EconomyMap({
   useEffect(() => {
     const d = districtsRef.current;
     if (!d) return;
-    d.labelsVisible = showDistricts || !!style;
     if (style) {
       d.renderer = style.renderer;
       return;
@@ -735,6 +913,7 @@ export default function EconomyMap({
   return (
     <div ref={boxRef} className="relative h-full min-h-[420px] overflow-hidden sm:min-h-[460px] rounded-xl border border-line bg-surface">
       <div ref={host} className="absolute inset-0" aria-label="Map of economic opportunities" />
+      <FilterBadge label={area ? scopeLabel : null} onClear={() => onSelect(null)} />
       {failedLayers.length > 0 && (
         <div className="absolute bottom-3 right-3 max-w-[260px] rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow-card dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100">
           {failedLayers.length === 1 ? 'One layer' : `${failedLayers.length} layers`} could not be drawn:{' '}
@@ -745,7 +924,25 @@ export default function EconomyMap({
       {hover && (
         <div className="pointer-events-none absolute z-30 max-w-[240px] rounded-lg border border-line bg-card px-3 py-2 text-xs shadow-card"
           style={{ left: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 250), top: hover.y + 14 }}>
-          {hover.district ? (
+          {hover.group ? (
+            <>
+              <p className="font-semibold text-ink">{hover.group.name}</p>
+              <p className="tabular text-ink2"><b className="text-ink">{fmt(hover.group.total)}</b> sites mapped</p>
+              <ul className="tabular mt-1 space-y-0.5 text-ink2">
+                {hover.group.layers.slice(0, 5).map((l) => (
+                  <li key={l.key} className="flex items-center justify-between gap-3">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: sliceStyle(l.key).color }} />
+                      <span className="truncate">{l.title}</span>
+                    </span>
+                    <b className="text-ink">{fmt(l.count)}</b>
+                  </li>
+                ))}
+                {hover.group.layers.length > 5 && <li className="text-muted">+ {hover.group.layers.length - 5} more</li>}
+              </ul>
+              <p className="mt-1 text-muted">Click to see this district's sites</p>
+            </>
+          ) : hover.district ? (
             <>
               <p className="font-semibold text-ink">{hover.district.name}</p>
               <p className="tabular text-ink2"><b className="text-ink">{fmt(hover.district.count)}</b> opportunities mapped</p>
@@ -800,8 +997,8 @@ export default function EconomyMap({
         </div>
       )}
 
-      <MapExport view={() => viewRef.current} title={exportTitle}
-        subtitle={density ? undefined : `${fmt(shownTotal)} sites on the map`}
+      <MapExport view={() => viewRef.current} prepare={() => { setExporting(true); return () => setExporting(false); }} title={exportTitle}
+        subtitle={density ? undefined : `${fmt(shownTotal)} sites on the map${grouped ? ', grouped per district' : ''}`}
         legend={{ items: exportItems, note: density ? 'Opportunities as mapped: a light district may have few records, not few opportunities.' : undefined }} />
 
       {createPortal(

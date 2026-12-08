@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AuthExpiredError, arcgisJson, countByDistrict, countByDistrictName, countByField, fetchDistrictShapes, idsInArea, layerUrl, queryAll, setAuthExpiredHandler } from './api';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthExpiredError, SERVICES, arcgisJson, countByDistrict, countByDistrictName, countByField, fetchDistrictShapes, idsInArea, layerUrl, queryAll, setAuthExpiredHandler } from './api';
+import { signInForTest } from '../test/setup';
 
 function mockFetch(...bodies: Array<{ status?: number; body: unknown }>) {
   const fn = vi.fn();
@@ -10,25 +11,45 @@ function mockFetch(...bodies: Array<{ status?: number; body: unknown }>) {
   return fn;
 }
 
+beforeEach(() => signInForTest());
 afterEach(() => {
   vi.unstubAllGlobals();
   setAuthExpiredHandler(null);
 });
 
-describe('layerUrl', () => {
-  it('makes a proxy path absolute on the current origin', () => {
-    expect(layerUrl('/api/portal/srv/x')).toBe(`${location.origin}/api/portal/srv/x`);
+describe('SERVICES and layerUrl', () => {
+  it('reads the feature services straight from the GeoHub server', () => {
+    expect(SERVICES.youth).toBe('https://gh.space.gov.rw/server/rest/services/Hosted/youth_district/FeatureServer/5');
+    expect(layerUrl(SERVICES.youth)).toBe(SERVICES.youth);
   });
 });
 
 describe('arcgisJson', () => {
-  it('adds f=json and sends same-origin credentials', async () => {
+  it('adds f=json and the signed-in user\'s token', async () => {
     const f = mockFetch({ body: { ok: 1 } });
-    await arcgisJson('/api/portal/srv/a', { where: '1=1' });
+    await arcgisJson('https://gh.space.gov.rw/server/rest/services/a', { where: '1=1' });
+    const url = String(f.mock.calls[0][0]);
+    expect(url).toContain('f=json');
+    expect(url).toContain('where=1%3D1');
+    expect(url).toContain('token=test-token');
+  });
+
+  it('puts the token in the body of a POST, not in the address', async () => {
+    const f = mockFetch({ body: { ok: 1 } });
+    await arcgisJson('https://gh.space.gov.rw/server/rest/services/a/query', { where: '1=1' }, 'POST');
     const [url, init] = f.mock.calls[0];
-    expect(String(url)).toContain('f=json');
-    expect(String(url)).toContain('where=1%3D1');
-    expect(init.credentials).toBe('same-origin');
+    expect(String(url)).not.toContain('token');
+    expect(String(init.body)).toContain('token=test-token');
+  });
+
+  it('sends a signed-out user to sign-in without calling the server', async () => {
+    window.sessionStorage.clear();
+    const handler = vi.fn();
+    setAuthExpiredHandler(handler);
+    const f = mockFetch({ body: { ok: 1 } });
+    await expect(arcgisJson('/x', {})).rejects.toBeInstanceOf(AuthExpiredError);
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(f).not.toHaveBeenCalled();
   });
 
   it('treats a 200 body with error code 498 as an expired session', async () => {

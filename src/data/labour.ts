@@ -28,8 +28,19 @@ const num = (v: unknown) => {
 /** Names compared without case, spaces or the "District" suffix some tables add. */
 const key = (name: unknown) => String(name ?? '').toUpperCase().replace(/\s+DISTRICT$/, '').replace(/\s+/g, '');
 
-/** Rows of the table, keyed by our district id (the table names districts, it has no codes). */
-export function labourByDistrict(rows: Record<string, unknown>[], districts: { id: string; name: string }[]): Map<string, DistrictLabour> {
+/** The NEET table's fields (neet_district_2025: one row per district, the youth NEET rate of LFS 2025). */
+export const NEET_FIELDS = 'province,district,neet_rate2025';
+
+/**
+ * Rows of the table, keyed by our district id (the table names districts, it has no codes). The NEET rate comes
+ * from the NEET table (
+eetRows) where it has the district, else from the labour table.
+ */
+export function labourByDistrict(
+  rows: Record<string, unknown>[],
+  districts: { id: string; name: string }[],
+  neetRows: Record<string, unknown>[] = [],
+): Map<string, DistrictLabour> {
   const ids = new Map(districts.map((d) => [key(d.name), d.id]));
   const out = new Map<string, DistrictLabour>();
   for (const r of rows) {
@@ -42,6 +53,13 @@ export function labourByDistrict(rows: Record<string, unknown>[], districts: { i
       participation: num(r.labour_force_participation_rate),
       earnings: num(r.median_monthly_earnings_at_main),
     });
+  }
+  for (const r of neetRows) {
+    const id = ids.get(key(r.district));
+    const neet = num(r.neet_rate2025);
+    if (!id || neet === null) continue;
+    const cur = out.get(id) ?? { year: 2025, neet: null, unemployment: null, participation: null, earnings: null };
+    out.set(id, { ...cur, neet });
   }
   return out;
 }

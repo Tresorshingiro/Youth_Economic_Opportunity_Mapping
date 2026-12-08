@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { setAuthExpiredHandler } from './lib/api';
+import { clearSession, currentSession, signIn } from './lib/portal';
 
 export interface User {
   username: string;
@@ -24,36 +25,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
 
+  // A token from earlier in this tab, while it is still good.
   useEffect(() => {
-    let live = true;
-    fetch('/api/auth/session', { credentials: 'same-origin' })
-      .then((r) => r.json())
-      .then((d: { authenticated?: boolean; user?: User }) => {
-        if (!live) return;
-        setUser(d.authenticated ? (d.user ?? null) : null);
-        setStatus(d.authenticated ? 'in' : 'out');
-      })
-      .catch(() => live && setStatus('out'));
-    return () => {
-      live = false;
-    };
+    const s = currentSession();
+    setUser(s ? { username: s.username, fullName: s.fullName } : null);
+    setStatus(s ? 'in' : 'out');
   }, []);
 
   const login = useCallback(async (username: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    });
-    const d = (await res.json().catch(() => ({}))) as { error?: string; user?: User };
-    if (!res.ok) throw new Error(d.error || 'Sign-in failed. Please try again.');
-    setUser(d.user ?? null);
+    const s = await signIn(username, password);
+    setUser({ username: s.username, fullName: s.fullName });
     setStatus('in');
   }, []);
 
   const logout = useCallback(async () => {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => undefined);
+    clearSession();
     setUser(null);
     setStatus('out');
   }, []);
@@ -62,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const here = `${location.pathname}${location.search}`;
   useEffect(() => {
     setAuthExpiredHandler(() => {
+      clearSession();
       setUser(null);
       setStatus('out');
       if (!here.startsWith('/login')) navigate(`/login?expired=1&next=${encodeURIComponent(here)}`, { replace: true });

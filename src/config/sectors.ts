@@ -1,4 +1,5 @@
 import { LEVELS, isAreaCode, type Area, type AreaLevel } from '../data/area';
+import { SERVICES_ROOT } from '../lib/portal';
 
 /**
  * Opportunity categories (called "sectors" in the code: SECTORS, SectorId) and the feature layers that feed them.
@@ -78,7 +79,7 @@ export const SECTORS: { id: SectorId; label: string; defaultOn: boolean }[] = [
 export const PENDING_SECTORS = [
   'Agriculture: wetlands, YAF projects',
   'Health: pharmacies, Isange One Stop Centres',
-  'SACCOs & MFIs',
+  'Microfinance institutions (MFIs)',
   'Skills & Education: other secondary schools, VTCs',
   'ICT & digital',
   'Infrastructure projects',
@@ -96,14 +97,14 @@ const WHERE: PopupField[] = [
 
 const svc = (id: number, service?: string) => ({ kind: 'service' as const, id, ...(service ? { service } : {}) });
 
-/** Feature services besides Youth_Opportunities, below the app's proxy (each is on its allowlist). */
-const HOSTED = '/api/portal/srv/rest/services/Hosted';
+/** Feature services besides Youth_Opportunities, on the GeoHub server. */
+const HOSTED = `${SERVICES_ROOT}/Hosted`;
 export const EXTRA_SERVICES = {
   mining: `${HOSTED}/RW_Mining_Register_Admin/FeatureServer`,
   healthCentres: `${HOSTED}/HealthCenters/FeatureServer`,
   healthPosts: `${HOSTED}/HealthPosts/FeatureServer`,
   /** Private clinics (layer 2) and district hospitals (layer 5); the proxy opens no other layer of this service. */
-  healthDetect: '/api/portal/srv/rest/services/Detect_Mining/FeatureServer',
+  healthDetect: `${SERVICES_ROOT}/Detect_Mining/FeatureServer`,
   foodBasket: `${HOSTED}/FoodBasketSitesJoined/FeatureServer`,
   /** Youth agriculture flagship sites: table 29, no coordinates (shown as the sector or district each names). */
   flagships: `${HOSTED}/agriculture_flagship_project/FeatureServer`,
@@ -125,9 +126,11 @@ export const EXTRA_SERVICES = {
   /** Village outlines with their names and codes: the source of every area below district level. */
   boundaries: `${HOSTED}/Rwanda_Village_to_Province_Administrative_Boundaries/FeatureServer`,
   /** TVET schools (layer 2, filtered) and universities (layer 4); published outside Hosted/. */
-  education: '/api/portal/srv/rest/services/Education_Facilities/FeatureServer',
+  education: `${SERVICES_ROOT}/Education_Facilities/FeatureServer`,
   /** Unemployed job seekers per village, all ages and youth, by sector sought (layer 9). */
   jobSeekers: `${HOSTED}/Village_Unemployed_Job_Seekers/FeatureServer`,
+  /** Umurenge SACCO locations (layer 0, 404 points): district, sector and province names only. */
+  saccos: `${HOSTED}/Umurenge_SACCO_Location/FeatureServer`,
   /** Government projects (layer 20): one point per project and district it runs in; the district is named, the point is not the site. */
   govProjects: `${HOSTED}/Government_Project/FeatureServer`,
 } as const;
@@ -185,6 +188,10 @@ export const LAYERS: LayerDef[] = [
 
   // Finance
   { key: 'banks', sector: 'finance', title: 'Bank branches', source: svc(0), nameField: 'name', popupFields: WHERE },
+  // Umurenge SACCOs (404 points): district and sector names only, no codes. Tied to districts by name; below district
+  // level by location (some sector names are misspelt, e.g. "Mageregere").
+  { key: 'saccos', sector: 'finance', title: 'Umurenge SACCOs', source: svc(0, EXTRA_SERVICES.saccos), nameField: 'sacco_name', districtJoin: 'name',
+    popupFields: WHERE },
 
   // Agriculture
   { key: 'food-basket', sector: 'agriculture', title: 'Food basket sites', source: { kind: 'foodBasket' }, nameField: 'site_name',

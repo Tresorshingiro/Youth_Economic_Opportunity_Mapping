@@ -242,7 +242,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
       : seekersFailed ? 'Could not be loaded' : 'Loading',
     color: SEEKER_COLOR,
   } : null;
-  const siteNoun = cat === 'mining' ? 'Mining sites' : cat === 'finance' ? 'Bank branches' : `${label} sites`;
+  const siteNoun = cat === 'mining' ? 'Mining sites' : cat === 'finance' ? 'Banks & SACCOs' : `${label} sites`;
   // Sites per district, most first (no rate per 10,000 youth).
   const sitesOpt = useMemo(() => rankOption(
     rows.map((r) => ({ id: r.id, name: r.name, province: r.province, value: r.count })),
@@ -380,12 +380,15 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <div className="xl:sticky xl:top-20 xl:h-[calc(100vh-6.5rem)]">
+        {/* Pinned under the top bar and the page's area filter. */}
+        <div className="xl:sticky xl:top-32 xl:h-[calc(100vh-9.5rem)]">
         <div className="flex h-full min-h-[440px] flex-col gap-2 sm:min-h-[500px] print:min-h-[420px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted">{view === 'districts'
               ? `Districts shaded by ${label.toLowerCase()} sites${measure === 'perYouth' ? ' per 10,000 youth' : ''}. Click a district to pick it.`
-              : 'Click a cluster to zoom in, a point for details, or a district to pick it.'}</p>
+              : area && area.level !== 'province'
+                ? 'Click a cluster to zoom in, or a point for details.'
+                : 'Sites are grouped per district: zoom in, or click a district\'s circle, to see where they are.'}</p>
             <Segmented label="Map view" value={view} onChange={setView}
               options={[{ value: 'sites', label: 'Sites' }, { value: 'districts', label: 'Distribution' }]} />
           </div>
@@ -393,7 +396,7 @@ export default function CategoryView({ cat, stats, districts, area, areaData, wh
             <EconomyMap filter={filter} onFilter={setFilter} area={area} areaRings={areaData.rings} onSelect={onPickArea} mode={mode}
               foodBasket={foodBasket} flagships={flagships} cooperatives={cooperatives} whereCtx={whereCtx} sectorCounts={{ [cat]: sites }} layerCounts={byLayer}
               colorBy="layer"
-              shownTotal={sites} scopeTotal={sites} scopeLabel={scopeLabel} density={density} fieldFilter={fieldFilter} />
+              shownTotal={sites} scopeTotal={sites} scopeLabel={scopeLabel} density={density} fieldFilter={fieldFilter} stats={stats} />
           </div>
         </div>
         </div>

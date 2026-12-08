@@ -47,6 +47,44 @@ const symbolFor = (basemapId: string) => {
   return new SimpleFillSymbol({ color: s.fill, outline: { color: s.line, width: 2 } });
 };
 
+/** The shade outside a picked area: the same tone as outside Rwanda, a little lighter, so the country still reads. */
+export function areaMaskStyle(basemapId: string): { fill: number[]; line: number[] } {
+  const s = maskStyle(basemapId);
+  return { fill: [...s.fill.slice(0, 3), Math.max(0, s.fill[3] - 0.15)], line: [250, 178, 25, 1] };
+}
+
+/**
+ * A layer that shades everything outside a picked province, district, sector, cell or village, so only the
+ * filtered area reads on the map. `set(null)` clears it (nothing picked).
+ */
+export function createAreaMask(basemapId: string): {
+  layer: GraphicsLayer;
+  set: (rings: Ring[] | null) => void;
+  restyle: (basemapId: string) => void;
+} {
+  let id = basemapId;
+  const layer = new GraphicsLayer({ title: 'Outside the picked area', listMode: 'hide' });
+  const symbol = () => {
+    const s = areaMaskStyle(id);
+    return new SimpleFillSymbol({ color: s.fill, outline: { color: s.line, width: 2.5 } });
+  };
+  let graphic: Graphic | null = null;
+  return {
+    layer,
+    set(rings) {
+      layer.removeAll();
+      graphic = null;
+      if (!rings?.length) return;
+      graphic = new Graphic({ geometry: new Polygon({ rings: maskRings(rings), spatialReference: { wkid: 4326 } }), symbol: symbol() });
+      layer.add(graphic);
+    },
+    restyle(next) {
+      id = next;
+      if (graphic) graphic.symbol = symbol();
+    },
+  };
+}
+
 /** A layer that shades everything outside Rwanda; restyle it when the basemap changes. */
 export function createRwandaMask(basemapId: string): { layer: GraphicsLayer; restyle: (basemapId: string) => void } {
   const graphic = new Graphic({

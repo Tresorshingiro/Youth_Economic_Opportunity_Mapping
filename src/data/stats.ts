@@ -284,6 +284,37 @@ export function parseNeet(rows: Row[]): Neet {
   };
 }
 
+/** The NEET rate within each group of youth (LFS 2025, national): by sex, education and subsistence farming. */
+export interface NeetGroup {
+  /** The block it belongs to, e.g. "Sex" (the table's "By sex"). */
+  category: string;
+  /** The group as the chart names it, e.g. "Upper secondary" or "Took part". */
+  group: string;
+  /** NEET youth as a share of the youth in this group. */
+  rate: number;
+}
+
+export function parseNeetGroups(rows: Row[]): NeetGroup[] {
+  return rows
+    .filter((r) => has(r, 'neet_rate_2025') && str(r.category) && str(r.grouping))
+    .map((r) => ({ order: num(r.no_) ?? num(r.objectid) ?? 0, r }))
+    .sort((a, b) => a.order - b.order)
+    .map(({ r }) => {
+      const group = str(r.grouping).trim();
+      return {
+        category: str(r.category).trim().replace(/^by\s+/i, '').replace(/^./, (c) => c.toUpperCase()),
+        // The farming rows are whole sentences; the block's heading already says what they are about.
+        group: /^did not particip/i.test(group) ? 'Did not take part' : /^particip/i.test(group) ? 'Took part' : group,
+        rate: num(r.neet_rate_2025) ?? 0,
+      };
+    });
+}
+
+/** A group's rate, by its block and name (case ignored), or null. */
+export function neetGroupRate(groups: NeetGroup[] | null | undefined, category: RegExp, group: RegExp): number | null {
+  return groups?.find((g) => category.test(g.category) && group.test(g.group))?.rate ?? null;
+}
+
 /** NEET young women and men in a round, from each sex's share of the NEET total. */
 export function neetBySex(r: Neet['rounds'][number]): { female: number; male: number } {
   const parts = r.female + r.male;

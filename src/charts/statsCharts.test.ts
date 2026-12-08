@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { branchByGroupOption, centresOption, districtStatusOption, labourAreaOption, neetSexRoundsOption, populationGrowthOption, programmeOption, provinceCompareOption } from './statsCharts';
+import { branchByGroupOption, centresOption, districtStatusOption, labourAreaOption, neetGroupsOption, neetSexRoundsOption, populationGrowthOption, programmeOption, provinceCompareOption } from './statsCharts';
 import type { CentreSummary } from '../data/youthCenters';
 
 type Opt = { series: { name: string; data: { value: number; itemStyle: { opacity: number } }[] }[]; yAxis: { data: string[] } };
@@ -42,6 +42,8 @@ describe('statistics charts', () => {
   it('splits NEET youth into women and men per round', () => {
     const o = neetSexRoundsOption([{ period: 'Aug 2023', rate: 33.2, count: 1000, population: 0, female: 60, male: 40 }], 'light') as unknown as Opt;
     expect(o.series.map((s) => s.data[0].value)).toEqual([600, 400]);
+    // Wide enough to hold a figure such as "675.4k" inside each segment.
+    expect((o as unknown as { series: { barMaxWidth: number }[] }).series.every((s) => s.barMaxWidth >= 64)).toBe(true);
   });
 
   it('compares the youth population across surveys', () => {
@@ -70,5 +72,37 @@ describe('statistics charts', () => {
   it('fades centres outside the area picked', () => {
     const o = centresOption(summary, 'light', (id) => id === 'b') as unknown as Opt;
     expect(o.series[0].data.map((d) => d.itemStyle.opacity)).toEqual([0.35, 1]);
+  });
+});
+
+describe('neetGroupsOption (NEET rate by group, LFS 2025)', () => {
+  const groups = [
+    { category: 'Sex', group: 'Male', rate: 18.34 },
+    { category: 'Sex', group: 'Female', rate: 30.49 },
+    { category: 'Education', group: 'Upper secondary', rate: 27.42 },
+    { category: 'Subsistence agriculture', group: 'Took part', rate: 36.85 },
+  ];
+
+  it('puts a heading before each block and a bar for each group', () => {
+    const opt = neetGroupsOption(groups, { rate: 24.4, period: '2025' }, 'light') as {
+      yAxis: { data: string[]; axisLabel: { formatter: (k: string) => string } };
+      series: { data: { value: number | null }[]; markLine?: { data: { xAxis: number }[] } }[];
+    };
+    const labels = opt.yAxis.data.map(opt.yAxis.axisLabel.formatter);
+    expect(labels).toEqual(['{h|SEX}', 'Male', 'Female', '{h|EDUCATION}', 'Upper secondary', '{h|SUBSISTENCE AGRICULTURE}', 'Took part']);
+    expect(opt.series[0].data.map((d) => d.value)).toEqual([null, 18.34, 30.49, null, 27.42, null, 36.85]);
+    expect(opt.series[0].markLine?.data[0].xAxis).toBe(24.4);
+  });
+
+  it('needs no heading for one block alone (one chart per group)', () => {
+    const opt = neetGroupsOption(groups.filter((g) => g.category === 'Sex'), null, 'light') as {
+      yAxis: { data: string[]; axisLabel: { formatter: (k: string) => string } };
+    };
+    expect(opt.yAxis.data.map(opt.yAxis.axisLabel.formatter)).toEqual(['Male', 'Female']);
+  });
+
+  it('draws no national line without a 2025 rate', () => {
+    const opt = neetGroupsOption(groups, null, 'light') as { series: { markLine?: unknown }[] };
+    expect(opt.series[0].markLine).toBeUndefined();
   });
 });

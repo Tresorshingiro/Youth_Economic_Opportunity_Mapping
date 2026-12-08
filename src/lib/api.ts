@@ -2,17 +2,21 @@ import type { FeatureCollection, Point } from 'geojson';
 import { insideRings, type DistrictShape } from './pointInPolygon';
 import { districtCentre } from '../data/flagships';
 import { EXTRA_SERVICES } from '../config/sectors';
+import { SERVICES_ROOT, currentToken } from './portal';
 
-/** Feature services, reached only through this app's own proxy. */
+/** Feature services on the GeoHub server, read with the signed-in user's token. */
 export const SERVICES = {
-  youth: '/api/portal/srv/rest/services/Hosted/youth_district/FeatureServer/5',
-  opportunities: '/api/portal/srv/rest/services/Hosted/Youth_Opportunities/FeatureServer',
+  youth: `${SERVICES_ROOT}/Hosted/youth_district/FeatureServer/5`,
+  opportunities: `${SERVICES_ROOT}/Hosted/Youth_Opportunities/FeatureServer`,
   /** District labour force indicators 2025 (a table: NEET, unemployment, participation, earnings). */
-  districtLabour: '/api/portal/srv/rest/services/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/2',
+  /** Youth NEET rate per district, LFS 2025 (a table naming districts, no codes): the NEET map's source. */
+  districtNeet: `${SERVICES_ROOT}/Hosted/neet_district_2025/FeatureServer/0`,
+  districtLabour: `${SERVICES_ROOT}/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/2`,
   /** NISR district table: youth unemployment, employment and participation 2025, and education completed. */
-  nisr: '/api/portal/srv/rest/services/Hosted/Rwanda_Districts_Population_From_NISR/FeatureServer/2',
-} as const;
+  nisr: `${SERVICES_ROOT}/Hosted/Rwanda_Districts_Population_From_NISR/FeatureServer/2`,
+};
 
+/** A layer's full address (paths are already absolute; a relative one is taken from this page). */
 export function layerUrl(path: string): string {
   return new URL(path, location.origin).href;
 }
@@ -50,17 +54,18 @@ const REQUEST_TIMEOUT_MS = 20_000;
  * with an `error` body, so the body is inspected as well as the status.
  */
 export async function arcgisJson<T>(url: string, params: Record<string, string>, method: 'GET' | 'POST' = 'GET'): Promise<T> {
-  const qs = new URLSearchParams({ ...params, f: 'json' });
-  // POST for long requests (an area's outline as the query geometry); the proxy allows it on query endpoints only.
+  const token = currentToken();
+  if (!token) expired();
+  const qs = new URLSearchParams({ ...params, f: 'json', token });
+  // POST for long requests (an area's outline as the query geometry), which also keeps the token out of the address.
   const res = method === 'POST'
     ? await fetch(url, {
       method: 'POST',
       body: qs,
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      credentials: 'same-origin',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
-    : await fetch(`${url}?${qs}`, { credentials: 'same-origin', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    : await fetch(`${url}?${qs}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (res.status === 401) expired();
   const body = (await res.json().catch(() => ({}))) as { error?: { code?: number; message?: string } | string };
   if (body && typeof body.error === 'object' && body.error) {
@@ -152,6 +157,16 @@ export async function fetchDistrictShapes(): Promise<DistrictShape[]> {
   return (page.features ?? [])
     .filter((f) => f.geometry?.rings)
     .map((f) => ({ id: String(f.attributes.district_id), name: String(f.attributes.district ?? ''), rings: f.geometry!.rings! }));
+}
+
+let shapesOnce: Promise<DistrictShape[]> | null = null;
+/** District outlines, fetched once for the maps that shade outside a picked area or group sites per district. */
+export function districtShapesOnce(): Promise<DistrictShape[]> {
+  if (!shapesOnce) {
+    shapesOnce = fetchDistrictShapes();
+    shapesOnce.catch(() => (shapesOnce = null));
+  }
+  return shapesOnce;
 }
 
 export interface FoodBasketProps {

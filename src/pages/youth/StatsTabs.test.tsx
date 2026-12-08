@@ -40,6 +40,27 @@ describe('topic tabs follow the province or district chosen', () => {
     expect(screen.getByText('27.4%')).toBeInTheDocument();
     expect(screen.getByText(/NEET youth · Kigali/)).toBeInTheDocument();
     expect(screen.getByText('100')).toBeInTheDocument();
-    expect(screen.getAllByText('Rwanda only')).toHaveLength(3);
+    expect(screen.getAllByText('Rwanda only')).toHaveLength(2);
+  });
+
+  it('NEET shows the rate per group (LFS 2025) and young women against young men', () => {
+    const groups = [
+      { category: 'Sex', group: 'Male', rate: 18.34 },
+      { category: 'Sex', group: 'Female', rate: 30.49 },
+      { category: 'Subsistence agriculture', group: 'Took part', rate: 36.85 },
+    ];
+    render(<NeetTab {...base} neet={neet} groups={groups} />);
+    expect(screen.getByText('NEET rate by sex')).toBeInTheDocument();
+    expect(screen.getByText('NEET rate by subsistence farming')).toBeInTheDocument();
+    expect(screen.queryByText('Education of NEET youth')).toBeNull();
+    expect(screen.getByText(/NEET rate · young women/)).toBeInTheDocument();
+    expect(screen.getByText('30.5%')).toBeInTheDocument();
+    expect(screen.getByText(/young men 18\.3% · 1\.7× as likely/)).toBeInTheDocument();
+  });
+
+  it('NEET says when the per-group table could not be loaded, and keeps the rest', () => {
+    render(<NeetTab {...base} neet={neet} groupsFailed />);
+    expect(screen.getByText(/NEET rate by group table could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByText('Poverty: youth and the whole population')).toBeInTheDocument();
   });
 });

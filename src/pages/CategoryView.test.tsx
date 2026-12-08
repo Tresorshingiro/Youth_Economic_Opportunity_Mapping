@@ -186,12 +186,19 @@ describe('CategoryView', () => {
     expect(screen.getByTestId('map').dataset.hidden).toBe('industrial-parks');
     expect(tile).toHaveAttribute('aria-pressed', 'true');
   });
-  it('Finance: a bank branch card saying the MIFOTRA register has no matching sector, and no per-10,000 chart', () => {
-    setup({ cat: 'finance', stats: [{ key: 'banks', status: 'ok', byDistrict: new Map([['11', 12], ['12', 30]]) }] });
+  it('Finance: banks and SACCOs, by type, saying the MIFOTRA register has no matching sector, and no per-10,000 chart', () => {
+    setup({ cat: 'finance', stats: [
+      { key: 'banks', status: 'ok', byDistrict: new Map([['11', 12], ['12', 30]]) },
+      { key: 'saccos', status: 'ok', byDistrict: new Map([['11', 9], ['12', 15]]) },
+    ] });
     expect(screen.getByText('Financial Services at a glance')).toBeInTheDocument();
-    expect(screen.getAllByText('Bank branches').length).toBeGreaterThan(0);
+    // 42 bank branches and 24 SACCOs.
+    expect(screen.getAllByText('66').length).toBeGreaterThan(0);
     expect(screen.getByText('No matching sector in the MIFOTRA register')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Bank branches per district' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Banks & SACCOs per district' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /financial services sites mapped by sub-category/i })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /sites per district, stacked by type/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^umurenge saccos/i })).toBeInTheDocument();
     expect(screen.queryByRole('img', { name: /per 10,000 youth/i })).toBeNull();
     expect(screen.queryByText('What is mapped')).toBeNull();
   });

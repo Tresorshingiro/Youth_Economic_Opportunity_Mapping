@@ -21,12 +21,14 @@ interface Props {
   district: District | null;
   districts: District[];
   onSelectDistrict: (id: string | null) => void;
+  /** Clears the province and district picked (the map's badge). */
+  onClearArea?: () => void;
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Youth centres: where they are and what their programmes reach, for the province or district picked above. */
-export default function CentresTab({ mode, province, district, districts, onSelectDistrict }: Props) {
+export default function CentresTab({ mode, province, district, districts, onSelectDistrict, onClearArea }: Props) {
   const { data, loading, failed } = useYouthCentres(true);
   const years = useMemo(() => reportingYears(data?.activities ?? []), [data]);
   const [year, setYear] = useState<string | null>(null);
@@ -110,7 +112,10 @@ export default function CentresTab({ mode, province, district, districts, onSele
           <div className="flex h-full min-h-[380px] flex-col gap-2 sm:min-h-[460px]">
             <p className="text-xs text-muted">Click a centre to filter to its district.</p>
             <div className="flex-1">
-              <CentresMap points={points} mode={mode} onPickDistrict={pickDistrict} exportTitle={`Youth centres · ${scopeLabel} · ${yearInfo?.label ?? ''}`} />
+              <CentresMap points={points} mode={mode} onPickDistrict={pickDistrict} exportTitle={`Youth centres · ${scopeLabel} · ${yearInfo?.label ?? ''}`}
+                scopeIds={district ? [district.id] : province !== 'all' ? districts.filter((d) => d.province === province).map((d) => d.id) : null}
+                filterLabel={district ? `${district.name} district` : province !== 'all' ? province : null}
+                onClearFilter={onClearArea} />
             </div>
           </div>
         </div>

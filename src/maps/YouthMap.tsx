@@ -5,11 +5,14 @@ import MapView from '@arcgis/core/views/MapView';
 import FeatureLayer from '@arcgis/core/layers/FeatureLayer';
 import ClassBreaksRenderer from '@arcgis/core/renderers/ClassBreaksRenderer';
 import SimpleFillSymbol from '@arcgis/core/symbols/SimpleFillSymbol';
-import FeatureEffect from '@arcgis/core/layers/support/FeatureEffect';
-import FeatureFilter from '@arcgis/core/layers/support/FeatureFilter';
+import GraphicsLayer from '@arcgis/core/layers/GraphicsLayer';
+import * as reactiveUtils from '@arcgis/core/core/reactiveUtils';
 import Extent from '@arcgis/core/geometry/Extent';
 import type FeatureLayerView from '@arcgis/core/views/layers/FeatureLayerView';
-import { SERVICES, layerUrl } from '../lib/api';
+import { SERVICES, districtShapesOnce, layerUrl } from '../lib/api';
+import type { DistrictShape } from '../lib/pointInPolygon';
+import { labelMaxPx, labelMinPx } from './fitInDistrict';
+import { districtLabelGraphics } from './labelGraphics';
 import { districtWhere } from '../config/sectors';
 import { equalIntervals, groupCount, groupLabel, spreadRamp, type AgeFilter, type District, type SexFilter } from '../data/youth';
 import type { DistrictLabour } from '../data/labour';
@@ -19,9 +22,14 @@ import { compact, fmt, pct } from '../lib/format';
 import type { Mode } from '../theme';
 import { DEFAULT_BASEMAP, MAX_ZOOM, PAN_LIMIT, RWANDA_EXTENT, VIEW_LODS, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
-import { createRwandaMask } from './rwandaMask';
+import { createAreaMask, createRwandaMask } from './rwandaMask';
+import FilterBadge from './FilterBadge';
 import MapLegend, { rampItems } from './MapLegend';
+import { NEET_CLASSES, RATE_CLASSES, fixedClassItems, type RateClass } from './rateClasses';
+
+export { RATE_CLASSES };
 import MapExport from './MapExport';
+import { labelValue } from '../lib/mapLabels';
 
 interface Props {
   districts: District[];
@@ -41,6 +49,13 @@ interface Props {
   indicators?: Map<string, YouthIndicators>;
   /** Any other figure per district (a tab's indicator): shades the map in place of `metric`. */
   custom?: CustomMetric;
+  /** Clears the province and district picked (the badge's clear button). */
+  onClearArea?: () => void;
+}
+
+/** What the map shows: the picked district alone, else the province, else every district. */
+export function shownWhere(selected: string | null, province: string, districts: District[]): string {
+  return selected ? districtWhere(selected) : provinceWhere(province, districts);
 }
 
 export type YouthMetric = 'youth' | 'neet';
@@ -58,6 +73,8 @@ export interface CustomMetric {
   ramp: { light: readonly string[]; dark: readonly string[] };
   /** A line under the legend (the source, or "province figure"). */
   note?: string;
+  /** Fixed classes in place of equal steps (rates read against set thresholds). */
+  classes?: readonly RateClass[];
 }
 
 /** Sequential ramps for the tab maps, light to dark (dark mode: dark to light). */
@@ -95,19 +112,9 @@ const YOUTH_RAMP = {
   dark: ['#1e3a8a', '#1d4ed8', '#3b82f6', '#60a5fa', '#bfdbfe'],
 } as const;
 
-/** District name, and the value it is shaded by, on each district. */
-function districtLabels(values: Map<string, number>, kind: ValueKind) {
-  const dict = JSON.stringify(JSON.stringify(Object.fromEntries(values)));
-  // '#,##0.0', not '0.0': Arcade keeps only as many integer digits as the pattern has, so '0.0' turned 35.5 into 5.5.
-  const shown = kind === 'pct' ? "Text(v, '#,##0.0') + '%'" : kind === 'dec1' ? "Text(v, '#,##0.0')" : "Text(v, '#,###')";
-  return [{
-    labelExpressionInfo: {
-      expression: `var d = Dictionary(${dict}); var k = $feature.district_id; ` +
-        `var name = Upper($feature.district); if (!HasKey(d, k)) { return name; } var v = d[k]; return name + TextFormatting.NewLine + ${shown};`,
-    },
-    deconflictionStrategy: 'static' as const,
-    symbol: { type: 'text' as const, color: '#ffffff', haloColor: [0, 0, 0, 0.75], haloSize: 1.25, font: { family: 'Noto Sans', size: 8.5, weight: 'bold' as const } },
-  }];
+/** A district's label lines: its name, and the value it is shaded by. */
+function labelLines(name: string | undefined, v: number | undefined, kind: ValueKind): string[] {
+  return [String(name ?? '').toUpperCase(), ...(v === undefined ? [] : [labelValue(v, kind)])];
 }
 
 /**
@@ -115,21 +122,22 @@ function districtLabels(values: Map<string, number>, kind: ValueKind) {
  * range). The values are joined to the district shapes in Arcade, since they are computed here
  * (an age group and sex, or the NEET table, which has no shapes).
  */
-function classRenderer(values: Map<string, number>, ramp: readonly string[], mode: Mode) {
-  const edges = equalIntervals([...values.values()]);
-  const colors = spreadRamp(ramp, edges.length - 1);
+function classRenderer(values: Map<string, number>, ramp: readonly string[], mode: Mode, fixed?: readonly RateClass[]) {
+  const edges = fixed ? [...fixed.map((c) => c.min), fixed[fixed.length - 1].max] : equalIntervals([...values.values()]);
+  const colors = fixed ? fixed.map((c) => c.color) : spreadRamp(ramp, edges.length - 1);
   const dict = Object.fromEntries(values);
   const outline = { color: mode === 'dark' ? [11, 17, 32, 0.9] : [255, 255, 255, 0.95], width: 0.8 };
+  const last = colors.length - 1;
+  // Fixed classes include their lower bound only (10% is light yellow, not green); the end classes stay open.
+  const breaks = fixed
+    ? fixed.map((c, i) => ({ minValue: i === 0 ? 0 : c.min, maxValue: i === last ? 1e9 : c.max - 1e-9 }))
+    : colors.map((_, i) => ({ minValue: edges[i], maxValue: edges[i + 1] }));
   return {
     renderer: new ClassBreaksRenderer({
       valueExpression: `var d = Dictionary(${JSON.stringify(JSON.stringify(dict))}); var k = $feature.district_id; IIf(HasKey(d, k), d[k], -1)`,
       defaultSymbol: new SimpleFillSymbol({ color: [203, 213, 225, 0.6], outline }),
       defaultLabel: 'No data',
-      classBreakInfos: colors.map((color, i) => ({
-        minValue: edges[i],
-        maxValue: edges[i + 1],
-        symbol: new SimpleFillSymbol({ color, outline }),
-      })),
+      classBreakInfos: colors.map((color, i) => ({ ...breaks[i], symbol: new SimpleFillSymbol({ color, outline }) })),
     }),
     edges,
     colors,
@@ -144,13 +152,28 @@ export function provinceWhere(province: string, districts: District[]): string {
 }
 
 export default function YouthMap({
-  districts, selected, province, onSelect, mode, metric = 'youth', labour = NO_LABOUR, age = 'all', sex = 'all', indicators, custom,
+  districts, selected, province, onSelect, mode, metric = 'youth', labour = NO_LABOUR, age = 'all', sex = 'all', indicators, custom, onClearArea,
 }: Props) {
   const host = useRef<HTMLDivElement>(null);
   /** The map's whole box: what the expand button shows full screen. */
   const boxRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<MapView | null>(null);
   const layerRef = useRef<FeatureLayer | null>(null);
+  const labelLayerRef = useRef<GraphicsLayer | null>(null);
+  /** Metres per pixel once the map is still: the labels are fitted to the districts at this zoom. */
+  const [resolution, setResolution] = useState(0);
+  /** The map's width (labels grow with it), and whether a picture is being taken (labels larger still). */
+  const [viewWidth, setViewWidth] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [shapes, setShapes] = useState<DistrictShape[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    districtShapesOnce().then((s) => live && setShapes(s)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  const areaMaskRef = useRef<ReturnType<typeof createAreaMask> | null>(null);
   const lvRef = useRef<FeatureLayerView | null>(null);
   const selectRef = useRef(onSelect);
   selectRef.current = onSelect;
@@ -178,9 +201,11 @@ export default function YouthMap({
     }
     return new Map(shown.map((d) => [d.id, groupCount(d, age, sex)]));
   }, [custom, showNeet, neetCounts, shown, labour, age, sex]);
+  // The NEET rate (not the counts by sex) and any custom map that asks for them use the fixed rate classes.
+  const fixed = custom ? custom.classes : showNeet && !neetCounts ? NEET_CLASSES : undefined;
   const { renderer, edges, colors } = useMemo(
-    () => classRenderer(values, custom ? custom.ramp[mode] : showNeet ? NEET_RAMP[mode] : YOUTH_RAMP[mode], mode),
-    [values, custom, showNeet, mode],
+    () => classRenderer(values, custom ? custom.ramp[mode] : showNeet ? NEET_RAMP[mode] : YOUTH_RAMP[mode], mode, fixed),
+    [values, custom, showNeet, mode, fixed],
   );
   const group = groupLabel(age, sex);
 
@@ -194,11 +219,16 @@ export default function YouthMap({
       title: 'Youth population by district',
       // Lets the satellite imagery show through the district colours.
       opacity: 0.82,
-      definitionExpression: provinceWhere(province, districts),
+      definitionExpression: shownWhere(selected, province, districts),
     });
-    // Shading outside Rwanda, above the districts (their shapes reach into Lake Kivu).
+    // District names and values, each sized to fit its district (see districtLabelGraphics).
+    const labelLayer = new GraphicsLayer({ title: 'District labels', listMode: 'hide' });
+    // Shading outside Rwanda, above the districts (their shapes reach into Lake Kivu); under it, the shading
+    // outside the picked province or district.
     const mask = createRwandaMask(DEFAULT_BASEMAP);
-    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [layer, mask.layer] });
+    const areaMask = createAreaMask(DEFAULT_BASEMAP);
+    areaMaskRef.current = areaMask;
+    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [layer, labelLayer, areaMask.layer, mask.layer] });
     const view = new MapView({
       container: host.current,
       map,
@@ -210,11 +240,26 @@ export default function YouthMap({
     });
     viewRef.current = view;
     layerRef.current = layer;
-    const stopControls = addMapControls(view, mask.restyle, boxRef.current);
+    labelLayerRef.current = labelLayer;
+    const stopControls = addMapControls(view, (id) => {
+      mask.restyle(id);
+      areaMask.restyle(id);
+    }, boxRef.current);
     // A view torn down by unmount (or React StrictMode's dev double mount) rejects its loads; that is not a failure.
     let live = true;
     view.whenLayerView(layer).then((lv) => live && (lvRef.current = lv as FeatureLayerView)).catch(() => live && setFailed(true));
     layer.load().catch(() => live && setFailed(true));
+    // Labels are refitted to the districts once the map stops moving.
+    const zoomWatch = reactiveUtils.watch(
+      () => (view.stationary ? `${view.resolution}|${view.width}` : ''),
+      (k) => {
+        if (!live || !k) return;
+        const [r, w] = String(k).split('|').map(Number);
+        if (r > 0) setResolution(r);
+        if (w > 0) setViewWidth(w);
+      },
+      { initial: true },
+    );
 
     const hitDistrict = async (e: { x: number; y: number }) => {
       const hit = await view.hitTest(e, { include: [layer] });
@@ -234,6 +279,7 @@ export default function YouthMap({
 
     return () => {
       live = false;
+      zoomWatch.remove();
       stopControls();
       move.remove();
       leave.remove();
@@ -241,6 +287,7 @@ export default function YouthMap({
       view.destroy();
       viewRef.current = null;
       layerRef.current = null;
+      labelLayerRef.current = null;
       lvRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -248,30 +295,49 @@ export default function YouthMap({
 
   const isRate = custom ? custom.kind === 'pct' : showNeet && !neetCounts;
   const kind: ValueKind = custom ? custom.kind : isRate ? 'pct' : 'int';
-  // Colours and labels change together: both come from the same values.
+  // Shading follows the values; the labels are refitted whenever the values, the area or the zoom change.
   useEffect(() => {
-    const layer = layerRef.current;
-    if (!layer) return;
-    layer.renderer = renderer;
-    layer.labelingInfo = districtLabels(values, kind) as unknown as typeof layer.labelingInfo;
-  }, [renderer, values, kind]);
+    if (layerRef.current) layerRef.current.renderer = renderer;
+  }, [renderer]);
+  useEffect(() => {
+    const labels = labelLayerRef.current;
+    if (!labels) return;
+    labels.removeAll();
+    if (!shapes || resolution <= 0) return;
+    const ids = new Set(selected ? [selected] : (province === 'all' ? districts : districts.filter((d) => d.province === province)).map((d) => d.id));
+    const named = shapes.map((s) => ({ ...s, name: s.name || byId.get(s.id)?.name }));
+    const items = named.filter((s) => ids.has(s.id)).map((s) => ({ id: s.id, rings: s.rings, lines: labelLines(s.name, values.get(s.id), kind) }));
+    labels.addMany(districtLabelGraphics(items, resolution, { max: labelMaxPx(viewWidth, exporting), min: labelMinPx(exporting) }));
+  }, [shapes, resolution, viewWidth, exporting, selected, province, districts, byId, values, kind]);
 
-  // A picked district keeps its colour; the rest of the province fades to grey, so the map shows the pick.
+  // A picked district, or province, is all the map draws; everything around it is shaded.
   useEffect(() => {
+    const where = shownWhere(selected, province, districts);
     const layer = layerRef.current;
-    if (!layer) return;
-    layer.featureEffect = selected
-      ? new FeatureEffect({
-        filter: new FeatureFilter({ where: districtWhere(selected) }),
-        excludedEffect: 'grayscale(100%) opacity(35%)',
-      })
-      : null;
-  }, [selected]);
-
-  // The province filter applies to the map as well as the charts.
-  useEffect(() => {
-    if (layerRef.current) layerRef.current.definitionExpression = provinceWhere(province, districts);
-  }, [province, districts]);
+    if (layer) layer.definitionExpression = where;
+    const mask = areaMaskRef.current;
+    if (!layer || !mask) return;
+    if (where === '1=1') {
+      mask.set(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const q = layer.createQuery();
+        q.where = where;
+        q.returnGeometry = true;
+        q.outSpatialReference = { wkid: 4326 } as __esri.SpatialReference;
+        const res = await layer.queryFeatures(q);
+        if (!cancelled) mask.set(res.features.flatMap((f) => (f.geometry as __esri.Polygon | null)?.rings ?? []));
+      } catch {
+        if (!cancelled) mask.set(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selected, province, districts]);
 
   // Highlight and zoom to the selection; zoom back out when it is cleared.
   useEffect(() => {
@@ -319,17 +385,21 @@ export default function YouthMap({
   const hoveredYouth = hover ? indicators?.get(hover.id) : undefined;
 
   const legendTitle = custom ? custom.title : neetCounts ? `${neetWho} per district` : showNeet ? 'Youth NEET rate per district' : `${group} per district`;
-  const legendItems = rampItems(colors, edges, isRate ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : kind === 'dec1' ? (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)) : compact);
+  const legendItems = fixed
+    ? fixedClassItems(fixed, [...values.values()])
+    : rampItems(colors, edges, isRate ? (v) => `${Number.isInteger(v) ? v : v.toFixed(1)}%` : kind === 'dec1' ? (v) => (Number.isInteger(v) ? String(v) : v.toFixed(1)) : compact);
   const stepText = isRate ? `${Math.round((edges[1] - edges[0]) * 100) / 100} points` : kind === 'dec1' ? (edges[1] - edges[0]).toFixed(1) : compact(edges[1] - edges[0]);
+  const scaleNote = fixed ? '' : `Equal steps of ${stepText}`;
   const legendNote = [
     selectedDistrict ? `${selectedDistrict.name}: ${selectedValue}` : '',
-    `Equal steps of ${stepText}`,
+    scaleNote,
     province === 'all' ? '' : `${province} only`,
     custom?.note ?? '',
   ].filter(Boolean).join(' · ');
   return (
     <div ref={boxRef} className="relative h-full min-h-[340px] overflow-hidden sm:min-h-[420px] rounded-xl border border-line bg-surface">
       <div ref={host} className="absolute inset-0" />
+      <FilterBadge label={selectedDistrict ? `${selectedDistrict.name} district` : province === 'all' ? null : province} onClear={onClearArea} />
 
       {failed && (
         <div className="absolute inset-0 grid place-items-center bg-card/80 p-6 text-center text-sm text-ink2">
@@ -385,9 +455,10 @@ export default function YouthMap({
       )}
 
       <MapLegend title={legendTitle} items={legendItems} note={legendNote} />
-      <MapExport view={() => viewRef.current} title={`${legendTitle}${province === 'all' ? ' · Rwanda' : ` · ${province}`}`}
+      <MapExport view={() => viewRef.current} prepare={() => { setExporting(true); return () => setExporting(false); }} title={`${legendTitle}${province === 'all' ? ' · Rwanda' : ` · ${province}`}`}
         subtitle={selectedDistrict ? `${selectedDistrict.name} highlighted: ${selectedValue}` : undefined}
-        legend={{ items: legendItems, note: [`Equal steps of ${stepText}`, custom?.note ?? ''].filter(Boolean).join(' · ') }} />
+        legend={{ items: legendItems, note: [scaleNote, custom?.note ?? ''].filter(Boolean).join(' · ') }}
+        />
     </div>
   );
 }

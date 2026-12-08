@@ -5,6 +5,7 @@ import EChart from '../components/EChart';
 import CategoryTabs from '../components/CategoryTabs';
 import CategoryView from './CategoryView';
 import AreaPicker from '../components/AreaPicker';
+import Segmented from '../components/Segmented';
 import { ChartCard, KpiCard } from '../components/Cards';
 import { coverageOption, cropsOption, layerOption, sectorOption, districtRankingOption } from '../charts/economyCharts';
 import { cellTarget, heatmapOption } from '../charts/gapCharts';
@@ -108,10 +109,12 @@ export default function EconomyPage() {
     [stats, scope], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  // The map opens on districts shaded by opportunity density; picking a category (or an area below the province)
-  // shows the sites instead.
+  // The map opens on the sites (grouped per district across Rwanda or a province); `Distribution` shades the
+  // districts by opportunities instead, across Rwanda or a province (below that, the sites always show).
+  const [mapView, setMapView] = useState<'sites' | 'districts'>('districts');
   const [densityMeasure, setDensityMeasure] = useState<DensityMeasure>('perYouth');
-  const densityOn = isDefault(filter) && (!area || area.level === 'province');
+  const canShade = !area || area.level === 'province';
+  const densityOn = mapView === 'districts' && canShade;
   // Opportunities per district for the categories and layers shown.
   const shownByDistrict = useMemo(() => {
     const counts = new Map<string, number>();
@@ -169,11 +172,13 @@ export default function EconomyPage() {
 
   return (
     <div className="space-y-4">
-      <div ref={controlsRef} className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">Economic Opportunity Mapping</h1>
-          <p className="mt-0.5 text-[13px] text-muted sm:text-sm">Existing economic activity by category, from province down to village.</p>
-        </div>
+      <div>
+        <h1 className="text-lg font-semibold tracking-tight text-ink sm:text-xl">Economic Opportunity Mapping</h1>
+        <p className="mt-0.5 text-[13px] text-muted sm:text-sm">Existing economic activity by category, from province down to village.</p>
+      </div>
+      {/* The area filter stays in reach while scrolling (from lg up, under the top bar), so another province or
+          district can be picked from anywhere on the page. */}
+      <div ref={controlsRef} className="z-20 -mx-3 flex bg-surface/90 px-3 py-2 backdrop-blur supports-[backdrop-filter]:bg-surface/75 sm:-mx-4 sm:px-4 lg:sticky lg:top-16 lg:-mx-6 lg:px-6">
         <AreaPicker code={areaCode} onChange={setArea} districts={districts} units={units} unitsFailed={unitsFailed} />
       </div>
 
@@ -220,15 +225,24 @@ export default function EconomyPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <div className="xl:sticky xl:top-20 xl:h-[calc(100vh-6.5rem)]">
+        {/* Pinned under the top bar and the area filter. */}
+        <div className="xl:sticky xl:top-32 xl:h-[calc(100vh-9.5rem)]">
           <div className="flex h-full min-h-[440px] flex-col gap-2 sm:min-h-[480px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted">{density
               ? 'Districts shaded by opportunities mapped. Open a category tab for its own figures, or click a district to filter.'
-              : 'Click a cluster to zoom in, a point for details, or a district to filter.'}</p>
+              : area && area.level !== 'province'
+                ? 'Click a cluster to zoom in, or a point for details.'
+                : 'Sites are grouped per district: zoom in, or click a district\'s circle, to see where they are.'}</p>
+            {canShade && (
+              <Segmented label="Map view" value={mapView} onChange={setMapView}
+                options={[{ value: 'sites', label: 'Sites' }, { value: 'districts', label: 'Distribution' }]} />
+            )}
+            </div>
             <div className="flex-1">
               <EconomyMap filter={filter} onFilter={setFilter} area={area} areaRings={areaData.rings} onSelect={setArea} mode={mode}
                 foodBasket={foodBasket} flagships={flagships} cooperatives={cooperatives} whereCtx={whereCtx}
-                sectorCounts={chipCounts} layerCounts={layerCounts} shownTotal={summary.total} scopeTotal={allCategories.total} scopeLabel={scopeLabel} density={density} />
+                sectorCounts={chipCounts} layerCounts={layerCounts} shownTotal={summary.total} scopeTotal={allCategories.total} scopeLabel={scopeLabel} density={density} stats={stats} />
             </div>
           </div>
         </div>

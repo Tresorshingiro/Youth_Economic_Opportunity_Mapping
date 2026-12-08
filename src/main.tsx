@@ -9,7 +9,8 @@ import { AppRoutes } from './App';
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ThemeProvider>
-      <BrowserRouter>
+      {/* The app lives under its folder on the server (vite.config.ts `base`). */}
+      <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, '')}>
         <AuthProvider>
           <AppRoutes />
         </AuthProvider>

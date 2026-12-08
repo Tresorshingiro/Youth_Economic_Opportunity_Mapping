@@ -7,7 +7,6 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
-    "start": "node server/index.mjs",
     "test": "vitest run",
     "data:rwanda-outline": "node scripts/build-rwanda-outline.mjs"
   },

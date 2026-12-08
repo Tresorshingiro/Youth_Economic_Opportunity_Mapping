@@ -6,35 +6,37 @@ Ministry of Youth and Arts: a signed-in web app for Ministry staff with two link
   - **Youth population:** youth (16–30) by district, age group and sex from `Hosted/youth_district`, plus EICV5/EICV7 totals.
   - **Economic activity, Education, ICT, Labour and NEET:** national (and some provincial) survey figures from the `YOUTH STATISTICAL` tables. Each tab has a district map (Economic activity: mapped opportunities per 1,000 youth); Education, Labour and NEET end with their district charts: education completed (NISR), youth employment or unemployment and employment status (NISR 2025), and the NEET rate. Labour and NEET also show a pie per province. Unemployed youth, NEET youth and each district's employment status are estimates: the district rates applied to each district's youth (16–30). ICT shows EICV7 (2025) figures only.
   - **Youth centres:** centres on a map and their programme attendances from `Youth_Centers`. The map, cards, charts and health figures all follow the province or district picked.
-- **Economic Opportunity Mapping:** existing economic activity by category (Mining is its own category; Bralirwa selling points sit under Trade & Commerce, hidden by default), from `Hosted/Youth_Opportunities` (16 layers), food basket sites (`FoodBasketSitesJoined`), health centres and health posts (`HealthCenters`, `HealthPosts`), district hospitals and private clinics (`Detect_Mining` layers 5 and 2), registered mine sites (`RW_Mining_Register_Admin`), industrial parks and special economic zones (`Industrial_parks` layer 10), markets (`markets`), coffee washing stations (`Coffee_Washing_Stations`), youth agriculture flagship sites (`agriculture_flagship_project`), and TVET schools and universities (`Education_Facilities` layers 2 and 4; layer 2 holds every secondary school, so only `school_category = 'TVET'` is used).
+- **Economic Opportunity Mapping:** existing economic activity by category (Mining is its own category; Bralirwa selling points sit under Trade & Commerce, hidden by default), from `Hosted/Youth_Opportunities` (16 layers), food basket sites (`FoodBasketSitesJoined`), health centres and health posts (`HealthCenters`, `HealthPosts`), district hospitals and private clinics (`Detect_Mining` layers 5 and 2), registered mine sites (`RW_Mining_Register_Admin`), Umurenge SACCOs (`Umurenge_SACCO_Location`), industrial parks and special economic zones (`Industrial_parks` layer 10), markets (`markets`), coffee washing stations (`Coffee_Washing_Stations`), youth agriculture flagship sites (`agriculture_flagship_project`), and TVET schools and universities (`Education_Facilities` layers 2 and 4; layer 2 holds every secondary school, so only `school_category = 'TVET'` is used).
 
 Data is read live from the portal's feature services. Design: `docs/superpowers/specs/2026-12-01-youth-economic-opportunity-design.md`.
 
 ## How access works
 
-Users sign in with their portal account. The Node server (`server/access.mjs`) exchanges the credentials for a portal token and keeps it in an encrypted, HttpOnly session cookie. The browser never sees the token. Map and chart requests go to `/api/portal/srv/...`, which the server forwards to the portal with the token attached. Only these paths are forwarded:
+The app is a static site: there is no server of its own. Users sign in with their GeoHub portal account on the app's login page. The browser asks the portal for a token (`/portal/sharing/rest/generateToken`, bound to the site's address, valid 8 hours) and keeps it in `sessionStorage`, so it ends when the tab is closed. Every map and chart request goes straight to `https://gh.space.gov.rw/server/rest/services/...` with that token (`src/lib/portal.ts`, `src/lib/api.ts`, and `src/lib/authInterceptor.ts` for the map's own requests). Nothing has to be registered in the portal for this.
 
-- `/rest/info`
-- `/rest/services/Hosted/youth_district/FeatureServer/...`
-- `/rest/services/Hosted/Youth_Opportunities/FeatureServer/...`
-- `/rest/services/Hosted/FoodBasketSitesJoined/FeatureServer/...`, `HealthPosts`, `HealthCenters`, `RW_Mining_Register_Admin` and `Rwanda_Village_to_Province_Administrative_Boundaries` (same form)
-- `/rest/services/Education_Facilities/FeatureServer/...` (not under `Hosted/`)
-- `/rest/services/Detect_Mining/FeatureServer/2` and `/5` only (not under `Hosted/`): private clinics and district hospitals under Health. The service's other layers (schools, roads, detected mining areas) are refused. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/...`: district youth NEET rate, unemployment and earnings (LFS 2025) on the Youth page; joined to districts by name. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/Rwanda_Districts_Population_From_NISR/FeatureServer/2`: a table (no shapes) of youth unemployment, employment-to-population and participation rates for 2025, and people by highest education completed, per district (`district_code`). It has no youth counts, ages or sexes: those stay from `youth_district`. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/Industrial_parks/FeatureServer/10/...`: industrial parks and SEZs (Industry & Manufacturing), 11 outlines joined to districts by name. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/markets/FeatureServer/0/...`: markets (Trade & Commerce), placed by location. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/Coffee_Washing_Stations/FeatureServer/0/...`: coffee washing stations (Agriculture), placed by location. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/Tea_Factory/FeatureServer/0/...`: tea factories (Agriculture, 19 points), filtered by district to village names. `contact_information` is never requested. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/Coffee_trees_per_Sector/FeatureServer/0/...`: coffee trees per administrative sector, 2015, for a chart on the Agriculture tab (not counted as opportunity sites). Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/Village_Unemployed_Job_Seekers/FeatureServer/9/...`: unemployed job seekers registered per village by MIFOTRA (14,823 villages), all ages and youth 16–30, by sex and by the sectors they seek work in (a person can name several). Summed per district by the server. Every category tab whose sector the register has (Trade, Industry, Mining, Agriculture, Tourism, Transport, Health, Education; see `SEEKER_SECTORS` in `src/data/jobSeekers.ts`) shows youth job seekers naming that sector in its "at a glance" card and, per district, as mirror bars against the category's sites, with all ages in the tooltip and both in the district table. Everywhere they appear they are labelled as MIFOTRA data. Financial Services, Development partners and On-going projects have no matching sector. Below district level the whole district's figure is shown. Every app user's account must be able to read it.
-- `/rest/services/Hosted/Government_Project/FeatureServer/20/...`: government projects (477 points: 116 projects × the districts each runs in, with ministry and budget agency), on the On-going projects tab. Only the district is recorded, so a point stands for "this project runs in this district", not a site. Rows with district "Not specified" (national programmes) are left off the map and the counts and listed as "National, no district". Below district level the tab lists the district's projects. Every app user's account must be able to read it.
-- `/rest/services/Hosted/Agriculture_Cooperatives/FeatureServer/0/...`: agriculture (mostly livestock) cooperatives in the Agriculture category. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/agriculture_flagship_project/FeatureServer/29/...`: youth agriculture flagship sites (a table, no coordinates) on the Economic page, shown as the sector or district each site names. Every app user's account needs this item shared with it.
-- `/rest/services/Hosted/{population_characteristics,labor_force,economic_activity,education,neet,internet_ict}/FeatureServer/...`: the national youth statistics tables behind MOYA HUB's Statistics page (Youth page tabs). Every app user's account needs these items shared with it.
-- `/rest/services/Hosted/Youth_Centers/FeatureServer/...`: youth centres (layer 0) and their monthly activity reports (table 1), for the Youth centres tab. Every app user's account needs this item shared with it.
+What a user sees is what their portal account may read. The app reads these services, and every user's account needs each item shared with it:
 
-Everything else returns 403.
+- `/server/rest/info`
+- `/server/rest/services/Hosted/youth_district/FeatureServer/...`
+- `/server/rest/services/Hosted/Youth_Opportunities/FeatureServer/...`
+- `/server/rest/services/Hosted/FoodBasketSitesJoined/FeatureServer/...`, `HealthPosts`, `HealthCenters`, `RW_Mining_Register_Admin` and `Rwanda_Village_to_Province_Administrative_Boundaries` (same form)
+- `/server/rest/services/Education_Facilities/FeatureServer/...` (not under `Hosted/`)
+- `/server/rest/services/Detect_Mining/FeatureServer/2` and `/5` only (not under `Hosted/`): private clinics and district hospitals under Health. The app reads none of the service's other layers (schools, roads, detected mining areas). Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/District_Labour_Force_Indicators_2025/FeatureServer/...`: district youth NEET rate, unemployment and earnings (LFS 2025) on the Youth page; joined to districts by name. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/Rwanda_Districts_Population_From_NISR/FeatureServer/2`: a table (no shapes) of youth unemployment, employment-to-population and participation rates for 2025, and people by highest education completed, per district (`district_code`). It has no youth counts, ages or sexes: those stay from `youth_district`. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/Industrial_parks/FeatureServer/10/...`: industrial parks and SEZs (Industry & Manufacturing), 11 outlines joined to districts by name. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/markets/FeatureServer/0/...`: markets (Trade & Commerce), placed by location. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/Coffee_Washing_Stations/FeatureServer/0/...`: coffee washing stations (Agriculture), placed by location. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/Tea_Factory/FeatureServer/0/...`: tea factories (Agriculture, 19 points), filtered by district to village names. `contact_information` is never requested. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/Coffee_trees_per_Sector/FeatureServer/0/...`: coffee trees per administrative sector, 2015, for a chart on the Agriculture tab (not counted as opportunity sites). Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/Village_Unemployed_Job_Seekers/FeatureServer/9/...`: unemployed job seekers registered per village by MIFOTRA (14,823 villages), all ages and youth 16–30, by sex and by the sectors they seek work in (a person can name several). Summed per district by the server. Every category tab whose sector the register has (Trade, Industry, Mining, Agriculture, Tourism, Transport, Health, Education; see `SEEKER_SECTORS` in `src/data/jobSeekers.ts`) shows youth job seekers naming that sector in its "at a glance" card and, per district, as mirror bars against the category's sites, with all ages in the tooltip and both in the district table. Everywhere they appear they are labelled as MIFOTRA data. Financial Services, Development partners and On-going projects have no matching sector. Below district level the whole district's figure is shown. Every app user's account must be able to read it.
+- `/server/rest/services/Hosted/Government_Project/FeatureServer/20/...`: government projects (477 points: 116 projects × the districts each runs in, with ministry and budget agency), on the On-going projects tab. Only the district is recorded, so a point stands for "this project runs in this district", not a site. Rows with district "Not specified" (national programmes) are left off the map and the counts and listed as "National, no district". Below district level the tab lists the district's projects. Every app user's account must be able to read it.
+- `/server/rest/services/Hosted/Umurenge_SACCO_Location/FeatureServer/0/...`: Umurenge SACCOs (404 points) under Financial Services, beside bank branches. The layer has district and sector names only, no codes: it is counted per district by name, and below district level by position (some sector names are misspelt, e.g. "Mageregere"). Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/Agriculture_Cooperatives/FeatureServer/0/...`: agriculture (mostly livestock) cooperatives in the Agriculture category. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/agriculture_flagship_project/FeatureServer/29/...`: youth agriculture flagship sites (a table, no coordinates) on the Economic page, shown as the sector or district each site names. Every app user's account needs this item shared with it.
+- `/server/rest/services/Hosted/{population_characteristics,labor_force,economic_activity,education,neet,internet_ict}/FeatureServer/...`: the national youth statistics tables behind MOYA HUB's Statistics page (Youth page tabs). Every app user's account needs these items shared with it.
+- `/server/rest/services/Hosted/Youth_Centers/FeatureServer/...`: youth centres (layer 0) and their monthly activity reports (table 1), for the Youth centres tab. Every app user's account needs this item shared with it.
+
 
 ## Run it
 
@@ -42,43 +44,37 @@ Requires Node 20+.
 
 ```bash
 npm install
-npm run dev        # http://localhost:5173 (the access server runs inside Vite)
+npm run dev        # http://localhost:5173/youth-mapping/
 npm test           # unit tests
 npm run build      # type-check + production build into dist/
-npm start          # production server on PORT (default 4180), serves dist/ + the access server
 ```
 
-### Environment (`.env`, server-side only)
+In development, sign-in is relayed through the dev server (`vite.config.ts`), because the portal refuses browser calls from other addresses. The built app runs on the portal's own address and calls it directly.
+
+### Settings (`.env`, read at build time)
+
+All optional. They end up in the browser code, so never put a secret here.
 
 | Variable | Default | Notes |
 |---|---|---|
-| `PORTAL_URL` | `https://gh.space.gov.rw/portal` | Where tokens are generated |
-| `SERVER_URL` | `https://gh.space.gov.rw/server` | Feature services |
-| `SESSION_SECRET` | none | **Required in production.** Encrypts the session cookie. `openssl rand -base64 32` |
-| `PORT` | `4180` | Production server port |
+| `VITE_PORTAL_URL` | `https://gh.space.gov.rw/portal` | Where users sign in |
+| `VITE_SERVER_URL` | `https://gh.space.gov.rw/server` | Feature services |
+| `BASE_PATH` | `youth-mapping` | The folder the app is served from |
 
-Behind HTTPS in production, the session cookie is marked `Secure` automatically.
+## Deploy on gh.space.gov.rw (IIS)
 
-### Deploy on Vercel
+1. `npm install` then `npm run build`.
+2. Give DevOps the contents of `dist/`: `index.html`, `assets/` and `web.config`. They copy them into the IIS folder served as `https://gh.space.gov.rw/youth-mapping/`, as for `/crop-health/` and `/environment-mapping/`.
+3. IIS needs the **URL Rewrite** module (already used by the other apps there). `web.config` sends any address that is not a file, such as `/youth-mapping/economy`, to `index.html`, so pages can be refreshed and bookmarked.
+4. To serve it from another folder, build with `BASE_PATH=<folder>`; `web.config` follows.
 
-`vercel.json` and `api/handler.mjs` are set up for it: Vercel builds the app into `dist/` and serves it, and the
-function in `api/` runs the same access code as `npm start` (sign-in, session, the allowlisted proxy). Sessions live
-in the encrypted cookie, so any function instance can answer any request. `vercel.json` forwards every `/api/...`
-request to that one function (`/api/handler?__path=...`), which rebuilds the original address before handling it.
+The app must be served from `gh.space.gov.rw` itself: sign-in calls the portal on the same address.
 
-1. Import the repository in Vercel. The settings come from `vercel.json`, so leave them as they are.
-2. Under **Settings → Environment Variables**, add `SESSION_SECRET` (a new random value, `openssl rand -base64 32`),
-   `PORTAL_URL` and `SERVER_URL`. Leave out `PORT`. Without `SESSION_SECRET`, every `/api` call answers
-   "The server is not configured".
-3. Deploy, then sign in once. If sign-in fails with "fetch failed" or a timeout, Vercel cannot reach
-   `gh.space.gov.rw`: the portal's network has to allow it, or the app has to run inside that network with `npm start`.
-
-The function runs in Cape Town (`cpt1`), the region closest to the portal. Keep only functions in `api/`:
-Vercel turns every file there into one, so tests for it live in `server/vercelApi.test.mjs`.
+`server/data/district-boundaries.json` is a saved copy of the 30 district shapes, read only by `npm run data:rwanda-outline` to rebuild the outline that shades everything outside Rwanda.
 
 ## Add a new layer
 
-Add one entry to `LAYERS` in `src/config/sectors.ts`: the layer id, its sector, the name field, and the **allowlisted** popup fields. Never add contact or owner fields: `src/config/sectors.test.ts` fails the build if a known personal field appears in a popup. If the layer belongs to a pending sector, remove that sector from `PENDING_SECTORS`. A layer outside `Youth_Opportunities` names its service (`svc(id, EXTRA_SERVICES.x)`), and that service must be added to the proxy allowlist in `server/access.mjs`. Records that are not opportunities can be left out everywhere with `baseWhere` (the mining register leaves out known illegal, closed and abandoned sites this way).
+Add one entry to `LAYERS` in `src/config/sectors.ts`: the layer id, its sector, the name field, and the **allowlisted** popup fields. Never add contact or owner fields: `src/config/sectors.test.ts` fails the build if a known personal field appears in a popup. If the layer belongs to a pending sector, remove that sector from `PENDING_SECTORS`. A layer outside `Youth_Opportunities` names its service (`svc(id, EXTRA_SERVICES.x)`); the signed-in user's portal account must be able to open it. Records that are not opportunities can be left out everywhere with `baseWhere` (the mining register leaves out known illegal, closed and abandoned sites this way).
 
 ## Categories and locations
 

@@ -8,22 +8,21 @@ import { EconomyTab, EducationTab, IctTab, LabourTab, NeetTab, type ScopeNeet, t
 import CentresTab from './youth/CentresTab';
 import { AlertTriangle, FilterX, Info } from 'lucide-react';
 import EChart from '../components/EChart';
-import { ChartCard, KpiCard, ShareBar } from '../components/Cards';
+import { ChartCard, KpiCard } from '../components/Cards';
 import { rankOption } from '../charts/districtCharts';
 import { opportunitiesByDistrict, perThousand } from '../data/districtIndicators';
 import { useLayerStats } from '../hooks/useLayerStats';
-import { NEET_COLOR, SEX_COLORS, ageMixOption, ageOption, ageSexOption, districtRankOption, educationMixOption, educationOption, neetRankOption, provinceOption, provinceRateOption } from '../charts/youthCharts';
+import { NEET_COLOR, ageMixOption, ageOption, ageSexOption, districtRankOption, educationMixOption, educationOption, neetRankOption, provinceOption, provinceRateOption } from '../charts/youthCharts';
 import Segmented from '../components/Segmented';
 import { useDistrictLabour } from '../hooks/useDistrictLabour';
-import { neetRank } from '../data/labour';
 import { EDUCATION_LEVELS } from '../data/nisr';
 import { useYouthIndicators } from '../hooks/useYouthIndicators';
 import { useDistricts } from '../hooks/useDistricts';
 import { useDistrictSelection } from '../hooks/useDistrictSelection';
 import { AGE_GROUPS, groupCount, groupLabel, provinceForSelection, provinceGroups, sexNoun, summarize, type AgeFilter, type SexFilter } from '../data/youth';
-import { compact, fmt, pct } from '../lib/format';
+import { fmt, pct } from '../lib/format';
 import { useTheme } from '../theme';
-import YouthMap, { RAMPS, type CustomMetric } from '../maps/YouthMap';
+import YouthMap, { RAMPS, RATE_CLASSES, type CustomMetric } from '../maps/YouthMap';
 import { shortProvince } from '../data/stats';
 
 /** 1st, 2nd, 3rd, 4th, 11th, 21st … */
@@ -54,7 +53,7 @@ export default function YouthPage() {
   const summary = useMemo(() => (scoped.length ? summarize(scoped, selected) : null), [scoped, selected]);
   const sel = districts.find((d) => d.id === selected) ?? null;
 
-  const { labour, loading: labourLoading, failed: labourFailed } = useDistrictLabour(districts);
+  const { labour, loading: labourLoading, failed: labourFailed, neetFailed } = useDistrictLabour(districts);
   // NISR: youth (not 16+) unemployment, employment and participation, and education completed.
   const { indicators, loading: nisrLoading } = useYouthIndicators();
   const hasYouthRates = indicators.size > 0;
@@ -85,7 +84,7 @@ export default function YouthPage() {
       : [];
   }), [scoped, labour, indicators]);
   const lfsYear = [...labour.values()][0]?.year ?? null;
-  const neetOpt = useMemo(() => neetRankOption(neetRows, selected, mode, lfsYear, sex), [neetRows, selected, mode, lfsYear, sex]);
+  const neetOpt = useMemo(() => neetRankOption(neetRows, selected, mode, lfsYear), [neetRows, selected, mode, lfsYear]);
   // NEET young women and men in the picked district, or across the districts on show.
   const neetSex = useMemo(() => {
     const ds = sel ? [sel] : scoped;
@@ -93,16 +92,6 @@ export default function YouthPage() {
     if (!known.length) return null;
     return { female: known.reduce((a, d) => a + d.neet!.female, 0), male: known.reduce((a, d) => a + d.neet!.male, 0) };
   }, [sel, scoped]);
-  const neetSexBar = neetSex ? (
-    <ShareBar label={`NEET youth: ${pct(neetSex.female, neetSex.female + neetSex.male)} female, ${pct(neetSex.male, neetSex.female + neetSex.male)} male`} parts={[
-      { key: 'female', name: 'Female', value: neetSex.female, color: SEX_COLORS[mode].female },
-      { key: 'male', name: 'Male', value: neetSex.male, color: SEX_COLORS[mode].male },
-    ]} />
-  ) : undefined;
-  const NEET_NOTE = 'Youth not in employment, education or training. Rate from the 2025 Labour Force Survey district table; the female and male counts are interim figures from the youth district layer (the district rate applied to each sex), until survey figures by sex are published.';
-  const byNeet = [...neetRows].sort((a, b) => b.neet - a.neet);
-  const selNeet = sel ? labour.get(sel.id)?.neet ?? null : null;
-  const selRank = sel ? neetRank(sel.id, labour, districts.map((d) => d.id)) : null;
 
   // Youth by labour force status per district, estimated from the NISR youth rates and the district's youth:
   // labour force = participation × youth, unemployed = unemployment rate × labour force, the rest employed.
@@ -273,7 +262,12 @@ export default function YouthPage() {
 
   // District maps, one per topic tab: the same district map, shaded by the topic's own figure.
   const [eduMetric, setEduMetric] = useState<'upper' | 'none' | 'university'>('upper');
-  const mapBase = { districts, selected, province, onSelect: select, mode, labour, indicators } as const;
+  // The map's "Filtered" badge clears the place only (age and sex stay as chosen).
+  const clearArea = () => {
+    setProvince('all');
+    select(null);
+  };
+  const mapBase = { districts, selected, province, onSelect: select, mode, labour, indicators, onClearArea: clearArea } as const;
   const labourMeasureName = labourMeasure === 'unemployment' ? 'Youth unemployment rate' : 'Youth employment-to-population';
   const customMaps = useMemo(() => {
     const byDistrict = (f: (d: (typeof districts)[number]) => number | null | undefined) =>
@@ -307,6 +301,8 @@ export default function YouthPage() {
         title: `${labourMeasureName} per district`, label: labourMeasureName,
         kind: 'pct',
         ramp: labourMeasure === 'unemployment' ? RAMPS.amber : RAMPS.blue,
+        // Unemployment is read against fixed thresholds (green under 10% … red from 20%); employment keeps equal steps.
+        ...(labourMeasure === 'unemployment' ? { classes: RATE_CLASSES } : {}),
         note: youthMeasure ? 'youth, NISR 2025' : `LFS ${lfsYear ?? ''}, ages 16+`,
       },
     } satisfies Record<string, CustomMetric>;
@@ -327,10 +323,9 @@ export default function YouthPage() {
         options={[{ value: 'employment', label: 'Employment' }, { value: 'unemployment', label: 'Unemployment' }]} />
     ) : null
   );
-  const neetMap = !labourFailed ? tabMap('Districts shaded by youth NEET (LFS 2025). Click a district to filter.',
-    <Segmented label="NEET by sex" value={sex} onChange={setSex}
-      options={[{ value: 'all', label: 'Rate (both)' }, { value: 'female', label: 'Young women' }, { value: 'male', label: 'Young men' }]} />,
-    <YouthMap {...mapBase} metric="neet" sex={sex} />) : undefined;
+  const neetMap = !neetFailed ? tabMap('Districts shaded by the youth NEET rate (LFS 2025). Click a district to filter.',
+    null,
+    <YouthMap {...mapBase} metric="neet" />) : undefined;
   const labourMap = !labourFailed || hasYouthRates
     ? tabMap(hasYouthRates ? 'Districts shaded by youth employment or unemployment (NISR 2025). Click a district to filter.' : 'Districts shaded by the unemployment rate (LFS, ages 16+). Click a district to filter.', labourControl, <YouthMap {...mapBase} custom={customMaps.labour} />)
     : undefined;
@@ -344,8 +339,8 @@ export default function YouthPage() {
     <YouthMap {...mapBase} custom={customMaps.ict} />) : undefined;
 
   // District charts, each shown at the end of its topic's tab.
-  const neetCard = !labourFailed ? (
-    <ChartCard className="lg:col-span-2" title={sex === 'female' ? 'NEET young women per district' : sex === 'male' ? 'NEET young men per district' : 'Youth NEET rate per district'}
+  const neetCard = !neetFailed ? (
+    <ChartCard className="lg:col-span-2" title="Youth NEET rate per district"
       subtitle={`Not in employment, education or training · LFS ${lfsYear ?? ''}${provinceTag} · click a bar to filter`}
       loading={loading || labourLoading}>
       <EChart option={neetOpt} height={Math.max(220, neetRows.length * 22 + 16)} label="Youth NEET per district" onClick={pickByName} />
@@ -438,11 +433,11 @@ export default function YouthPage() {
       {tab === 'education' && <EducationTab education={stats.education} mode={mode} province={province} loading={stats.loading} failed={stats.failed.includes('education')} districtChart={eduCard} map={educationMap} lead={eduLevelCard} scope={scopeName} />}
       {tab === 'ict' && <IctTab ict={stats.ict} mode={mode} province={province} loading={stats.loading} failed={stats.failed.includes('ict')} map={ictMap} scope={scopeName} />}
       {tab === 'labour' && <LabourTab labour={stats.labour} mode={mode} province={province} loading={stats.loading} failed={stats.failed.includes('labour')} districtChart={<>{labourCard}{statusCard}</>} map={labourMap} lead={unempProvCard} scope={scopeName} scopeStatus={scopeStatus} />}
-      {tab === 'neet' && <NeetTab neet={stats.neet} mode={mode} province={province} loading={stats.loading} failed={stats.failed.includes('neet')} districtChart={neetCard} map={neetMap} lead={neetProvCard} scope={scopeName} scopeNeet={scopeNeet} />}
-      {tab === 'centres' && <CentresTab mode={mode} province={province} district={sel} districts={districts} onSelectDistrict={select} />}
+      {tab === 'neet' && <NeetTab neet={stats.neet} groups={stats.neetGroups} groupsFailed={stats.failed.includes('neetGroups')} mode={mode} province={province} loading={stats.loading} failed={stats.failed.includes('neet')} districtChart={neetCard} map={neetMap} lead={neetProvCard} scope={scopeName} scopeNeet={scopeNeet} />}
+      {tab === 'centres' && <CentresTab mode={mode} province={province} district={sel} districts={districts} onSelectDistrict={select} onClearArea={clearArea} />}
 
       {tab === 'population' && (<>
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-3">
         {filtered ? (
           <KpiCard accent loading={loading} label={`${group} · ${scopeLabel}`} value={summary ? fmt(groupHere) : ''}
             sub={summary ? `${pct(groupHere, summary.total)} of ${fmt(summary.total)} youth (16–30)` : ''} />
@@ -454,22 +449,6 @@ export default function YouthPage() {
           sub={summary ? `${fmt(bySex.female)} young women${age === 'all' ? '' : ` aged ${AGE_GROUPS[age]}`}` : ''} />
         <KpiCard loading={loading} label={`Male${ageTag} · ${scopeLabel}`} value={summary ? pct(bySex.male, bySex.both) : ''}
           sub={summary ? `${fmt(bySex.male)} young men${age === 'all' ? '' : ` aged ${AGE_GROUPS[age]}`}` : ''} />
-        {labourFailed ? (
-          <KpiCard loading={loading} label="Largest district" value={summary?.largest.name ?? ''} sub={summary ? `${compact(summary.largest.total)} youth` : ''} />
-        ) : sel ? (
-          <KpiCard loading={loading || labourLoading} label={`Youth NEET · ${sel.name}`} value={selNeet !== null ? `${selNeet.toFixed(1)}%` : '—'}
-            sub={neetSex
-              ? `${fmt(neetSex.female)} female · ${fmt(neetSex.male)} male${selRank ? ` · ${ordinal(selRank)} highest rate` : ''}`
-              : selRank ? `${ordinal(selRank)} highest of ${districts.length} districts · LFS ${lfsYear ?? ''}` : 'No figure for this district'}
-            footer={neetSexBar} title={NEET_NOTE} />
-        ) : (
-          <KpiCard loading={loading || labourLoading} label={`NEET youth · ${province === 'all' ? 'Rwanda' : province}`}
-            value={neetSex ? fmt(neetSex.female + neetSex.male) : byNeet[0] ? `${byNeet[0].neet.toFixed(1)}%` : '—'}
-            sub={neetSex
-              ? `${fmt(neetSex.female)} female · ${fmt(neetSex.male)} male`
-              : byNeet.length ? `Highest: ${byNeet[0].name} · lowest: ${byNeet[byNeet.length - 1].name} ${byNeet[byNeet.length - 1].neet.toFixed(1)}%` : ''}
-            footer={neetSexBar} title={NEET_NOTE} />
-        )}
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
@@ -497,7 +476,7 @@ export default function YouthPage() {
                 )}
               </div>
             <div className="flex-1">
-              <YouthMap districts={districts} selected={selected} province={province} onSelect={select} mode={mode} metric="youth" labour={labour} age={age} sex={sex} indicators={indicators} />
+              <YouthMap districts={districts} selected={selected} province={province} onSelect={select} mode={mode} metric="youth" labour={labour} age={age} sex={sex} indicators={indicators} onClearArea={clearArea} />
             </div>
           </div>
         </div>

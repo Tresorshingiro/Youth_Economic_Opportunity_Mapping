@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { AuthExpiredError, queryAll } from '../lib/api';
+import { SERVICES_ROOT } from '../lib/portal';
 import {
-  parseEconomy, parseEducation, parseIct, parseLabour, parseNeet, parsePopulation,
-  type Economy, type Education, type Ict, type Labour, type Neet, type Population,
+  parseEconomy, parseEducation, parseIct, parseLabour, parseNeet, parseNeetGroups, parsePopulation,
+  type Economy, type Education, type Ict, type Labour, type Neet, type NeetGroup, type Population,
 } from '../data/stats';
 import { ACTIVITY_FIELDS, CENTRE_FIELDS, parseActivities, parseCentres, type ActivityRecord, type Centre } from '../data/youthCenters';
 
@@ -13,6 +14,8 @@ const TABLES = {
   economy: 'economic_activity',
   education: 'education',
   neet: 'neet',
+  /** The NEET rate per group of youth (sex, education, subsistence farming), LFS 2025. */
+  neetGroups: 'neet_stats_categories',
   ict: 'internet_ict',
 } as const;
 
@@ -24,6 +27,7 @@ export interface YouthStats {
   economy: Economy | null;
   education: Education | null;
   neet: Neet | null;
+  neetGroups: NeetGroup[] | null;
   ict: Ict | null;
 }
 
@@ -33,10 +37,11 @@ const PARSE: { [K in StatsKey]: (rows: Record<string, unknown>[]) => NonNullable
   economy: parseEconomy,
   education: parseEducation,
   neet: parseNeet,
+  neetGroups: parseNeetGroups,
   ict: parseIct,
 };
 
-const tableUrl = (table: string) => `/api/portal/srv/rest/services/Hosted/${table}/FeatureServer/0`;
+const tableUrl = (table: string) => `${SERVICES_ROOT}/Hosted/${table}/FeatureServer/0`;
 
 let statsCache: Promise<{ stats: YouthStats; failed: StatsKey[] }> | null = null;
 
@@ -57,9 +62,9 @@ async function loadStats(): Promise<{ stats: YouthStats; failed: StatsKey[] }> {
   return { stats: stats as unknown as YouthStats, failed };
 }
 
-const EMPTY: YouthStats = { population: null, labour: null, economy: null, education: null, neet: null, ict: null };
+const EMPTY: YouthStats = { population: null, labour: null, economy: null, education: null, neet: null, neetGroups: null, ict: null };
 
-/** National youth statistics (six small tables, read once per session); a table that fails only blanks its own tab. */
+/** National youth statistics (seven small tables, read once per session); a table that fails only blanks its own tab. */
 export function useYouthStats(): YouthStats & { loading: boolean; failed: StatsKey[] } {
   const [state, setState] = useState<{ stats: YouthStats; failed: StatsKey[] }>({ stats: EMPTY, failed: [] });
   const [loading, setLoading] = useState(true);
@@ -80,7 +85,7 @@ export function useYouthStats(): YouthStats & { loading: boolean; failed: StatsK
   return { ...state.stats, failed: state.failed, loading };
 }
 
-const CENTRES = '/api/portal/srv/rest/services/Hosted/Youth_Centers/FeatureServer';
+const CENTRES = `${SERVICES_ROOT}/Hosted/Youth_Centers/FeatureServer`;
 
 export interface CentresData {
   centres: Centre[];

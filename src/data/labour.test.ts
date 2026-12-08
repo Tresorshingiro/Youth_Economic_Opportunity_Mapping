@@ -28,3 +28,31 @@ describe('labourByDistrict', () => {
     expect(neetRank('99', m, ['11', '22', '43'])).toBeNull();
   });
 });
+
+describe('labourByDistrict with the NEET table (neet_district_2025)', () => {
+  const districts = [{ id: '11', name: 'Nyarugenge' }, { id: '12', name: 'Gasabo' }, { id: '51', name: 'Rwamagana' }];
+  const labourRows = [
+    { district: 'Nyarugenge', year: 2025, neet_rate_youth__not_in_employm: 99, lu1_unemployment_rate____: 15 },
+    { district: 'Gasabo', year: 2025, neet_rate_youth__not_in_employm: 21.3, lu1_unemployment_rate____: 14 },
+  ];
+  const neetRows = [
+    { province: 'Kigali City', district: 'Nyarugenge', neet_rate2025: 19.4 },
+    { province: 'Eastern Province', district: 'Rwamagana', neet_rate2025: 22.5 },
+    { province: 'Kigali City', district: 'Gasabo', neet_rate2025: null },
+  ];
+
+  it('takes the NEET rate from the NEET table, keeping the labour figures', () => {
+    const m = labourByDistrict(labourRows, districts, neetRows);
+    expect(m.get('11')).toMatchObject({ neet: 19.4, unemployment: 15 });
+  });
+
+  it('adds districts only the NEET table has, and keeps the labour rate where the NEET table has none', () => {
+    const m = labourByDistrict(labourRows, districts, neetRows);
+    expect(m.get('51')).toMatchObject({ neet: 22.5, unemployment: null, year: 2025 });
+    expect(m.get('12')?.neet).toBe(21.3);
+  });
+
+  it('works on the NEET table alone (the labour table failed)', () => {
+    expect(labourByDistrict([], districts, neetRows).get('11')?.neet).toBe(19.4);
+  });
+});

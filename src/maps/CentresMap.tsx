@@ -13,7 +13,9 @@ import { fmt, pct } from '../lib/format';
 import type { Mode } from '../theme';
 import { DEFAULT_BASEMAP, MAX_ZOOM, PAN_LIMIT, RWANDA_EXTENT, VIEW_LODS, makeBasemap } from './basemap';
 import { addMapControls } from './controls';
-import { createRwandaMask } from './rwandaMask';
+import { createAreaMask, createRwandaMask } from './rwandaMask';
+import FilterBadge from './FilterBadge';
+import { districtShapesOnce } from '../lib/api';
 
 export interface CentrePoint extends Centre {
   total: number;
@@ -29,10 +31,15 @@ const COLOR = { light: [37, 99, 235], dark: [96, 165, 250] } as const;
 const POINT_SIZE = 10;
 
 /** Youth centres as points; only the centres in the picked area are drawn. */
-export default function CentresMap({ points, mode, onPickDistrict, exportTitle = 'Youth centres' }: {
+export default function CentresMap({ points, mode, onPickDistrict, exportTitle = 'Youth centres', scopeIds = null, filterLabel = null, onClearFilter }: {
   points: CentrePoint[]; mode: Mode; onPickDistrict?: (district: string) => void;
   /** Title of the exported image, e.g. "Youth centres · Kigali · 2023–24". */
   exportTitle?: string;
+  /** The districts of the picked province or district (null: all of Rwanda); everything else is shaded. */
+  scopeIds?: string[] | null;
+  /** What the map is filtered to, for its badge ("Kigali", "Gasabo district"). */
+  filterLabel?: string | null;
+  onClearFilter?: () => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -43,12 +50,15 @@ export default function CentresMap({ points, mode, onPickDistrict, exportTitle =
   const pointsRef = useRef(points);
   pointsRef.current = points;
   const [hover, setHover] = useState<{ x: number; y: number; c: CentrePoint } | null>(null);
+  const areaMaskRef = useRef<ReturnType<typeof createAreaMask> | null>(null);
 
   useEffect(() => {
     if (!host.current) return;
     const layer = new GraphicsLayer({ title: 'Youth centres' });
     const mask = createRwandaMask(DEFAULT_BASEMAP);
-    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [mask.layer, layer] });
+    const areaMask = createAreaMask(DEFAULT_BASEMAP);
+    areaMaskRef.current = areaMask;
+    const map = new ArcGISMap({ basemap: makeBasemap(DEFAULT_BASEMAP), layers: [areaMask.layer, mask.layer, layer] });
     const view = new MapView({
       container: host.current,
       map,
@@ -59,7 +69,10 @@ export default function CentresMap({ points, mode, onPickDistrict, exportTitle =
     });
     viewRef.current = view;
     layerRef.current = layer;
-    const stop = addMapControls(view, mask.restyle, boxRef.current);
+    const stop = addMapControls(view, (id) => {
+      mask.restyle(id);
+      areaMask.restyle(id);
+    }, boxRef.current);
     const hit = async (e: { x: number; y: number }) => {
       const r = await view.hitTest(e, { include: [layer] });
       const g = r.results.find((x) => x.type === 'graphic');
@@ -86,6 +99,25 @@ export default function CentresMap({ points, mode, onPickDistrict, exportTitle =
       layerRef.current = null;
     };
   }, []);
+
+  // Everything outside the picked province or district is shaded (after the view exists: effects run in order).
+  const scopeKey = scopeIds?.join(',') ?? '';
+  useEffect(() => {
+    const mask = areaMaskRef.current;
+    if (!mask) return;
+    if (!scopeIds?.length) {
+      mask.set(null);
+      return;
+    }
+    let cancelled = false;
+    const ids = new Set(scopeIds);
+    districtShapesOnce()
+      .then((shapes) => !cancelled && mask.set(shapes.filter((s) => ids.has(s.id)).flatMap((s) => s.rings)))
+      .catch(() => !cancelled && mask.set(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [scopeKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const layer = layerRef.current;
@@ -125,6 +157,7 @@ export default function CentresMap({ points, mode, onPickDistrict, exportTitle =
   return (
     <div ref={boxRef} className="relative h-full min-h-[340px] overflow-hidden rounded-xl border border-line bg-surface sm:min-h-[420px]">
       <div ref={host} className="absolute inset-0" />
+      <FilterBadge label={filterLabel} onClear={onClearFilter} />
       {hover && (
         <div className="pointer-events-none absolute z-10 min-w-[200px] rounded-lg border border-line bg-card px-3 py-2 text-xs shadow-card"
           style={{ left: Math.min(hover.x + 14, (host.current?.clientWidth ?? 400) - 220), top: hover.y + 14 }}>

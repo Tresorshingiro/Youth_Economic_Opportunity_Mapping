@@ -38,8 +38,8 @@ describe('useLayerStats', () => {
   it('finishes loading the service layer counts without waiting for the food basket download (review #3)', async () => {
     const { result } = renderHook(() => useLayerStats());
     await waitFor(() => expect(result.current.loading).toBe(false));
-    // The 27 service layers; the food basket, the flagship sites and the cooperatives load on their own.
-    expect(result.current.stats.filter((s) => !['food-basket', 'flagships', 'cooperatives'].includes(s.key))).toHaveLength(28);
+    // The 29 service layers; the food basket, the flagship sites and the cooperatives load on their own.
+    expect(result.current.stats.filter((s) => !['food-basket', 'flagships', 'cooperatives'].includes(s.key))).toHaveLength(29);
     expect(result.current.stats.find((s) => s.key === 'restaurants')?.status).toBe('failed');
     expect(result.current.stats.find((s) => s.key === 'banks')?.byDistrict.get('12')).toBe(3);
     expect(result.current.foodBasket).toBeNull();

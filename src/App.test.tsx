@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './auth';
 import { ThemeProvider } from './theme';
 import { AppRoutes, ScrollToTop } from './App';
+import { signInForTest } from './test/setup';
 
 // The map pages pull in @arcgis/core; the shell is what is under test here.
 vi.mock('./pages/YouthPage', () => ({ default: () => <div>Youth page body</div> }));
@@ -16,15 +17,7 @@ function LocationProbe() {
 }
 
 function session(authenticated: boolean) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async () =>
-      new Response(JSON.stringify(authenticated ? { authenticated, user: { username: 'jdoe', fullName: 'Jane Doe' } } : { authenticated }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-    ),
-  );
+  if (authenticated) signInForTest();
 }
 
 function renderAt(path: string) {

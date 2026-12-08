@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { neetBySex, normalisePeriod, parseEconomy, parseEducation, parseIct, parseLabour, parseNeet, parsePopulation, shortProvince } from './stats';
+import { neetBySex, neetGroupRate, normalisePeriod, parseNeetGroups, parseEconomy, parseEducation, parseIct, parseLabour, parseNeet, parsePopulation, shortProvince } from './stats';
 
 // Rows as published in the MOYA HUB statistics tables (Dec 2026): each row fills only its own dataset's columns.
 describe('normalisePeriod / shortProvince', () => {
@@ -124,5 +124,31 @@ describe('parseIct', () => {
     expect(i.national).toEqual({ computerLiteracy: 18.2, computerLiteracyBefore: 13.1, internetUse: 28.1, year: '2025', yearBefore: '2018' });
     expect(i.byProvince).toEqual([{ province: 'Kigali', now: 36.1, before: 26.9 }]);
     expect(i.internet.map((r) => r.area)).toEqual(['Urban', 'Rural', 'Rwanda']);
+  });
+});
+
+describe('parseNeetGroups (neet_stats_categories)', () => {
+  // The table's rows as GeoHub returns them, out of order.
+  const rows = [
+    { objectid: 9, no_: 9, category: 'By subsistence agriculture', grouping: 'Did not participate in subsistence agriculture', neet_rate_2025: 18.52302196 },
+    { objectid: 1, no_: 1, category: 'By sex', grouping: 'Male', neet_rate_2025: 18.34013435 },
+    { objectid: 2, no_: 2, category: 'By sex', grouping: 'Female', neet_rate_2025: 30.49288819 },
+    { objectid: 6, no_: 6, category: 'By education', grouping: 'Upper secondary', neet_rate_2025: 27.41674491 },
+    { objectid: 8, no_: 8, category: 'By subsistence agriculture', grouping: 'Participated in subsistence agriculture', neet_rate_2025: 36.84964656 },
+    { objectid: 10, no_: 10, category: '', grouping: '', neet_rate_2025: null },
+  ];
+
+  it('keeps the table order, names each block and shortens the farming rows', () => {
+    expect(parseNeetGroups(rows).map((g) => [g.category, g.group])).toEqual([
+      ['Sex', 'Male'], ['Sex', 'Female'], ['Education', 'Upper secondary'],
+      ['Subsistence agriculture', 'Took part'], ['Subsistence agriculture', 'Did not take part'],
+    ]);
+  });
+
+  it('finds a group\'s rate, young women apart from young men', () => {
+    const g = parseNeetGroups(rows);
+    expect(neetGroupRate(g, /^sex/i, /^(female|women)/i)).toBeCloseTo(30.49, 2);
+    expect(neetGroupRate(g, /^sex/i, /^(male|men)/i)).toBeCloseTo(18.34, 2);
+    expect(neetGroupRate(null, /^sex/i, /^male/i)).toBeNull();
   });
 });

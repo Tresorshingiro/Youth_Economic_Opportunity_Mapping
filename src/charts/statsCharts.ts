@@ -1,5 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core';
-import type { Economy, Education, Ict, Labour, Neet, Population } from '../data/stats';
+import type { Economy, Education, Ict, Labour, Neet, NeetGroup, Population } from '../data/stats';
 import { neetBySex } from '../data/stats';
 import { FISCAL_MONTHS, THEMES, type CentreSummary, type ThemeId } from '../data/youthCenters';
 import { compact, fmt, pct } from '../lib/format';
@@ -47,6 +47,8 @@ const p1 = (v: number) => `${v.toFixed(1)}%`;
  */
 function bars(mode: Mode, categories: string[], series: Series[], opts: {
   unit: '%' | 'count'; horizontal?: boolean; stack?: boolean; dim?: (i: number) => boolean; labels?: boolean; max100?: boolean; tipExtra?: (i: number) => string;
+  /** Widest a bar may be, in pixels: wide enough for the figures written inside a stack. */
+  barMaxWidth?: number;
 }): EChartsCoreOption {
   const t = chartTheme(mode);
   const show = (v: number) => (opts.unit === '%' ? p1(v) : compact(v));
@@ -82,7 +84,7 @@ function bars(mode: Mode, categories: string[], series: Series[], opts: {
       type: 'bar',
       name: s.name,
       stack: opts.stack ? 'all' : undefined,
-      barMaxWidth: opts.horizontal ? 14 : 26,
+      barMaxWidth: opts.barMaxWidth ?? (opts.horizontal ? 14 : 26),
       barGap: '18%',
       itemStyle: { color: s.color, borderColor: opts.stack ? t.c.card : undefined, borderWidth: opts.stack ? 1 : 0 },
       data: s.values.map((v, i) => ({
@@ -348,6 +350,8 @@ export function neetSexRoundsOption(rounds: Neet['rounds'], mode: Mode): ECharts
     { name: 'Young men', color: sex.male, values: split.map((s) => s.male) },
   ], {
     unit: 'count', stack: true, labels: true,
+    // Two or three rounds only: bars wide enough to hold "675.4k" inside them.
+    barMaxWidth: 72,
     tipExtra: (i) => `<div style="color:#64748b;margin-top:4px">NEET rate ${p1(rounds[i].rate)} · ${fmt(rounds[i].count)} youth</div>`,
   });
 }
@@ -361,6 +365,76 @@ export function neetEducationOption(rounds: Neet['byEducation'], mode: Mode): EC
     color: ROUND_COLORS[mode][shown.length === 1 ? 1 : i],
     values: levels.map((l) => r.levels.find((x) => x.level === l)?.pct ?? 0),
   })), { unit: '%', horizontal: true });
+}
+
+/**
+ * The NEET rate within each group of youth, in blocks (sex, education, subsistence farming) under a heading
+ * each, against a dashed line at the national rate.
+ */
+export function neetGroupsOption(groups: NeetGroup[], national: { rate: number; period: string } | null, mode: Mode): EChartsCoreOption {
+  const t = chartTheme(mode);
+  const sex = SEX_COLORS[mode];
+  const colorOf = (g: NeetGroup) => {
+    if (/^sex/i.test(g.category)) return /female|women/i.test(g.group) ? sex.female : sex.male;
+    if (/agricult|farm/i.test(g.category)) return /did not/i.test(g.group) ? (mode === 'dark' ? '#64748b' : '#94a3b8') : BRANCH_COLORS[mode].Agriculture;
+    return ROUND_COLORS[mode][1];
+  };
+  // A heading row (no bar) before each block, when there is more than one block.
+  const blocks = new Set(groups.map((g) => g.category)).size > 1;
+  const rows: ({ heading: string } | { g: NeetGroup })[] = [];
+  for (const g of groups) {
+    if (blocks && !rows.some((r) => 'heading' in r && r.heading === g.category)) rows.push({ heading: g.category });
+    rows.push({ g });
+  }
+  // Axis labels are unique per row (two blocks could share a group name).
+  const keys = rows.map((_, i) => `${i}`);
+  const top = Math.max(national?.rate ?? 0, ...groups.map((g) => g.rate));
+  return {
+    animationDuration: 300,
+    grid: { left: 4, right: 46, top: national ? 22 : 6, bottom: 4, containLabel: true },
+    tooltip: {
+      ...t.tooltip,
+      trigger: 'item',
+      formatter: (p: { dataIndex: number }) => {
+        const r = rows[p.dataIndex];
+        if (!('g' in r)) return '';
+        return tipTitle(`${r.g.category}: ${r.g.group}`) + tipRow(colorOf(r.g), 'NEET rate', p1(r.g.rate)) +
+          (national ? `<div style="color:${t.c.muted};margin-top:4px">Rwanda ${escapeHtml(national.period)}: ${p1(national.rate)}</div>` : '');
+      },
+    },
+    xAxis: {
+      type: 'value', ...t.axis, axisLine: { show: false },
+      max: Math.min(100, Math.ceil((top * 1.12) / 5) * 5),
+      axisLabel: { ...t.axis.axisLabel, formatter: (v: number) => `${v}%` },
+    },
+    yAxis: {
+      type: 'category', data: keys, inverse: true, ...t.axis, axisTick: { show: false },
+      axisLabel: {
+        ...t.axis.axisLabel,
+        color: t.c.ink2,
+        formatter: (k: string) => {
+          const r = rows[Number(k)];
+          return 'heading' in r ? `{h|${r.heading.toUpperCase()}}` : r.g.group;
+        },
+        rich: { h: { color: t.c.muted, fontWeight: 700, fontSize: 10, padding: [6, 0, 0, 0] } },
+      },
+    },
+    series: [{
+      type: 'bar',
+      name: 'NEET rate',
+      barMaxWidth: 14,
+      data: rows.map((r) => ('g' in r
+        ? { value: r.g.rate, itemStyle: { color: colorOf(r.g), borderRadius: [0, 4, 4, 0] } }
+        : { value: null })),
+      label: { show: true, position: 'right', ...t.label, formatter: (p: { value: number | null }) => (p.value === null ? '' : p1(p.value)) },
+      markLine: national ? {
+        silent: true, symbol: 'none',
+        lineStyle: { color: t.c.muted, type: 'dashed', width: 1 },
+        label: { formatter: `Rwanda ${p1(national.rate)}`, position: 'end', color: t.c.muted, fontSize: 10 },
+        data: [{ xAxis: national.rate }],
+      } : undefined,
+    }],
+  };
 }
 
 /** Poverty: youth against the whole population. */

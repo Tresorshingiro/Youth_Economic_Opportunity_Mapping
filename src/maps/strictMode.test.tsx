@@ -134,7 +134,11 @@ vi.mock('@arcgis/core/widgets/BasemapGallery/support/LocalBasemapsSource', () =>
 vi.mock('@arcgis/core/core/reactiveUtils', () => ({ watch: () => ({ remove() {} }) }));
 vi.mock('./rwandaMask', () => ({
   createRwandaMask: () => ({ layer: new fake.Layer({ title: 'Outside Rwanda' }), restyle() {} }),
+  createAreaMask: () => ({ layer: new fake.Layer({ title: 'Outside the picked area' }), set() {}, restyle() {} }),
 }));
+vi.mock('@arcgis/core/geometry/Point', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/symbols/TextSymbol', () => ({ default: fake.Plain }));
+vi.mock('@arcgis/core/symbols/PictureMarkerSymbol', () => ({ default: fake.Plain }));
 
 import YouthMap from './YouthMap';
 import EconomyMap from './EconomyMap';
@@ -181,6 +185,25 @@ describe('EconomyMap district filter', () => {
     expect(byTitle('Bank branches').definitionExpression).toBe("district_id = '12'");
     expect(byTitle('Food & beverage industries (FDA)').definitionExpression).toBe("UPPER(district) = 'GASABO'");
     expect(byTitle('Garages & mechanics').definitionExpression).toBe('objectid IN (3,7)');
+    // Only the picked district's outline is drawn, and the map says it is filtered.
+    expect(byTitle('Districts').definitionExpression).toBe("district_id = '12'");
+    expect(screen.getByRole('status', { name: /Map filtered/ })).toBeInTheDocument();
+  });
+
+  it('groups the sites per district across Rwanda, and shows the sites once a district is picked', async () => {
+    fake.instances.length = 0;
+    const stats = [{ key: 'banks', status: 'ok' as const, byDistrict: new Map([['12', 30]]) }];
+    const filter = { active: new Set(['finance'] as SectorId[]), hidden: new Set<string>() };
+    const props = { filter, onFilter: () => {}, onSelect: () => {}, mode: 'light' as const, foodBasket: null, whereCtx: ctx, stats };
+    const { rerender } = render(<EconomyMap {...props} area={null} />);
+    await flush();
+    const byTitle = (t: string) => fake.instances.find((l) => l.props.title === t)!;
+    expect(byTitle('Sites per district').visible).toBe(true);
+    expect(byTitle('Bank branches').visible).toBe(false);
+    rerender(<EconomyMap {...props} area={{ code: '12', level: 'district', names: { district: 'Gasabo' }, districtIds: ['12'] }} />);
+    await flush();
+    expect(byTitle('Sites per district').visible).toBe(false);
+    expect(byTitle('Bank branches').visible).toBe(true);
   });
 });
 
@@ -246,7 +269,9 @@ describe('Rwanda only', () => {
   it('YouthMap shades outside Rwanda above the districts and keeps the view on the country', async () => {
     render(<YouthMap districts={[]} selected={null} province="all" onSelect={() => {}} mode="light" />);
     await flush();
-    expect(titles()).toEqual(['Youth population by district', 'Outside Rwanda']);
+    // District names (fitted to their districts) have a layer of their own, above the shading.
+    // Under the Rwanda mask, the shading outside a picked province or district.
+    expect(titles()).toEqual(['Youth population by district', 'District labels', 'Outside the picked area', 'Outside Rwanda']);
     expect(lastView().constraints).toMatchObject({ geometry: expect.anything(), rotationEnabled: false });
   });
 
@@ -257,8 +282,10 @@ describe('Rwanda only', () => {
     );
     await flush();
     const t = titles();
-    expect(t.slice(0, 3)).toEqual(['Districts', 'Outside Rwanda', 'Picked area']);
-    expect(t.indexOf('Bank branches')).toBeGreaterThan(2);
+    expect(t.slice(0, 4)).toEqual(['Districts', 'Outside the picked area', 'Outside Rwanda', 'Picked area']);
+    expect(t.indexOf('Bank branches')).toBeGreaterThan(3);
+    // The district circles sit above every site, and the district names above them.
+    expect(t.slice(-2)).toEqual(['Sites per district', 'District names']);
     expect(lastView().constraints).toMatchObject({ geometry: expect.anything(), rotationEnabled: false });
   });
 });
@@ -282,14 +309,19 @@ describe('YouthMap province filter', () => {
     expect(layer.definitionExpression).toBe('1=1');
   });
 
-  it('greys out every district but the picked one', async () => {
+  it('draws only the picked district, labels included, and says the map is filtered', async () => {
     fake.instances.length = 0;
-    const { rerender } = render(<YouthMap districts={districts} selected={null} province="all" onSelect={() => {}} mode="light" />);
+    const onClear = vi.fn();
+    const { rerender } = render(<YouthMap districts={districts} selected={null} province="all" onSelect={() => {}} mode="light" onClearArea={onClear} />);
     await flush();
-    const layer = fake.instances.find((l) => l.props.title === 'Youth population by district')! as unknown as { featureEffect: { filter: { where: string } } | null };
-    expect(layer.featureEffect).toBeNull();
-    rerender(<YouthMap districts={districts} selected="12" province="all" onSelect={() => {}} mode="light" />);
+    const byTitle = (t: string) => fake.instances.find((l) => l.props.title === t)!;
+    expect(byTitle('Youth population by district').definitionExpression).toBe('1=1');
+    expect(screen.queryByRole('status', { name: /Map filtered/ })).toBeNull();
+    rerender(<YouthMap districts={districts} selected="12" province="all" onSelect={() => {}} mode="light" onClearArea={onClear} />);
     await flush();
-    expect(layer.featureEffect?.filter.where).toBe("district_id = '12'");
+    expect(byTitle('Youth population by district').definitionExpression).toBe("district_id = '12'");
+    expect(screen.getByRole('status', { name: 'Map filtered to 12 district' })).toBeInTheDocument();
+    screen.getByRole('button', { name: 'Clear the filter' }).click();
+    expect(onClear).toHaveBeenCalledTimes(1);
   });
 });

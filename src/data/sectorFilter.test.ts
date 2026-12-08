@@ -37,9 +37,10 @@ describe('sector filter', () => {
   });
 
   it('switches the sector off when its last layer is switched off', () => {
-    const f = toggleLayer(defaultFilter(), 'banks');
+    const f = toggleLayer(toggleLayer(defaultFilter(), 'banks'), 'saccos');
     expect(sectorState(f, 'finance')).toBe('off');
     expect(f.hidden.has('banks')).toBe(false);
+    expect(f.hidden.has('saccos')).toBe(false);
   });
 
   it('selects one category alone, and the same click again goes back to all', () => {
